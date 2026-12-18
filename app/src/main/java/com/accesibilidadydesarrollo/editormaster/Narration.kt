@@ -24,7 +24,7 @@ class NarrItem(val id: Int) {
     var base: Pcm? = null
 
     var wav: File? = null
-    fun setClip(c: Pcm) { clip = c; durMs = c.durMs; wav = null }
+    @JvmName("updateClipMetadata") fun setClip(c: Pcm) { clip = c; durMs = c.durMs; wav = null }
     fun fxText(): String = if (fx.isEmpty()) "Sin efectos" else fx.joinToString(", ") { fxName(it) }
 }
 
