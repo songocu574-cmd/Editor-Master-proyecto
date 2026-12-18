@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.EditorMaster" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0E1522</item>
+        <item name="android:statusBarColor">#0E1522</item>
+        <item name="android:navigationBarColor">#0E1522</item>
+    </style>
+</resources>
