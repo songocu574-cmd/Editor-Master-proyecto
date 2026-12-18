@@ -503,7 +503,7 @@ object Dsp {
                     var maxN = 0
                     for (ti in tracks.indices) {
                         var pos = 0
-                        if (skip[ti] > 0) { val z = minOf(skip[ti], B.toLong()).toInt(); skip[ti] -= z; pos = z }
+                        if (skip[ti] > 0) { val z = minOf(skip[ti], B.toLong()).toInt(); skip[ti] -= z.toLong(); pos = z }
                         if (pos < B && !eof[ti]) {
                             val m = rd[ti].read(tmp, 0, B - pos)
                             if (m < B - pos) eof[ti] = true
