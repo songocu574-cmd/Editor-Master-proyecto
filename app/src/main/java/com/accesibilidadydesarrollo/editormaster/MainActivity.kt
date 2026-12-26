@@ -120,7 +120,9 @@ fun MainMenu() {
         Btn("Narración", color = C_PURPLE) { tool { NarrationScreen(it) } }
         Btn("Normalizar volumen", color = C_PURPLE) { tool { SimpleOpScreen("Normalizar volumen", "Normalizando niveles", "_normalizado", it) { v, p -> Ops.normalize(v, p) } } }
         Btn("Invertir audio", color = C_PURPLE) { tool { SimpleOpScreen("Invertir audio", "Invirtiendo el audio", "_invertido", it) { v, p -> Ops.reverse(v, p) } } }
-        Btn("Efectos de sonido", color = C_PURPLE) { effectsMenu = true }
+        Btn("Efectos de audio", color = C_PURPLE) { effectsMenu = true }
+        Btn("Biblioteca de efectos de sonido para audio", color = C_GREEN) { Nav.push { SoundEffectsScreen(false) { Nav.pop() } } }
+        Btn("Biblioteca de efectos de sonido para video", color = C_TEAL) { Nav.push { SoundEffectsScreen(true) { Nav.pop() } } }
         Btn("Fusionar audios", color = C_PURPLE) { Nav.push { TracksScreen(false) { Nav.pop() } } }
         Btn("Mezclar audios", color = C_PURPLE) { Nav.push { TracksScreen(true) { Nav.pop() } } }
         Btn("Ducking con audio", color = C_PURPLE) { Nav.push { DuckScreen(false) { Nav.pop() } } }
@@ -141,7 +143,7 @@ fun MainMenu() {
         }
     }
 
-    if (effectsMenu) FullDialog("Efectos de sonido", { effectsMenu = false }) {
+    if (effectsMenu) FullDialog("Efectos de audio", { effectsMenu = false }) {
         for (d in EFFECTS) Btn(d.name, color = C_GREEN) { tool { EffectScreen(d, it) } }
         Btn("Cerrar", color = C_RED) { effectsMenu = false }
     }

@@ -19,9 +19,12 @@ const val END = Int.MAX_VALUE
 class PlayerState(val uri: Uri, val label: String) {
     private val mp = MediaPlayer()
     var ok = false
+    var preparing by mutableStateOf(true)
     var dur = 0
     var pos by mutableIntStateOf(0)
     var playing by mutableStateOf(false)
+    private var pendingPlay = false
+    private var pendingSeek: Int? = null
     var skip: ((Int) -> Int?)? = null
     var onState: ((Boolean) -> Unit)? = null
     var extra: () -> String = { "" }
@@ -29,24 +32,38 @@ class PlayerState(val uri: Uri, val label: String) {
 
     init {
         try {
-            mp.setDataSource(App.ctx, uri)
-            mp.prepare()
-            dur = mp.duration
-            ok = true
+            mp.setOnPreparedListener {
+                dur = it.duration.coerceAtLeast(0)
+                ok = true
+                preparing = false
+                pendingSeek?.let { target -> seek(target) }
+                pendingSeek = null
+                if (pendingPlay) { pendingPlay = false; play() }
+            }
             mp.setOnCompletionListener { playing = false; onState?.invoke(false) }
-        } catch (e: Exception) { ok = false }
+            mp.setOnErrorListener { _, _, _ ->
+                ok = false; preparing = false; playing = false
+                Say.say("No se pudo preparar este archivo para reproducirlo")
+                true
+            }
+            mp.setDataSource(App.ctx, uri)
+            mp.prepareAsync()
+        } catch (e: Exception) { ok = false; preparing = false }
     }
 
-    fun position(): Int = try { mp.currentPosition } catch (e: Exception) { 0 }
+    fun position(): Int = if (!ok) pos else try { mp.currentPosition } catch (e: Exception) { pos }
 
     fun seek(p: Int) {
+        val safe = p.coerceIn(0, if (dur > 0) dur else Int.MAX_VALUE)
+        if (!ok) { pendingSeek = safe; pos = safe; return }
         try {
-            if (Build.VERSION.SDK_INT >= 26) mp.seekTo(p.toLong(), MediaPlayer.SEEK_CLOSEST) else mp.seekTo(p)
+            if (Build.VERSION.SDK_INT >= 26) mp.seekTo(safe.toLong(), MediaPlayer.SEEK_CLOSEST) else mp.seekTo(safe)
         } catch (e: Exception) { }
-        pos = p
+        pos = safe
     }
 
     fun play() {
+        if (preparing) { pendingPlay = true; Say.say("Preparando el archivo para reproducirlo"); return }
         if (!ok) return
         try {
             if (position() >= dur - 200) seek(0)
@@ -55,7 +72,8 @@ class PlayerState(val uri: Uri, val label: String) {
     }
 
     fun pause() {
-        try { if (mp.isPlaying) mp.pause() } catch (e: Exception) { }
+        pendingPlay = false
+        try { if (ok && mp.isPlaying) mp.pause() } catch (e: Exception) { }
         if (playing) { playing = false; onState?.invoke(false) }
     }
 
@@ -68,7 +86,7 @@ class PlayerState(val uri: Uri, val label: String) {
     }
 
     fun tick() {
-        if (!ok) return
+        if (!ok || preparing) return
         try {
             var p = mp.currentPosition
             val f = skip
@@ -86,6 +104,8 @@ class PlayerState(val uri: Uri, val label: String) {
     }
 
     fun release() {
+        pendingPlay = false
+        try { mp.setOnPreparedListener(null); mp.setOnCompletionListener(null); mp.setOnErrorListener(null) } catch (e: Exception) { }
         try { mp.stop() } catch (e: Exception) { }
         try { mp.release() } catch (e: Exception) { }
     }
@@ -101,6 +121,7 @@ fun rememberPlayer(uri: Uri, label: String): PlayerState {
 
 @Composable
 fun PlayerPanel(p: PlayerState, seekButtons: Boolean = true) {
+    if (p.preparing) { Lbl("Preparando el archivo para reproducirlo..."); return }
     if (!p.ok) { Lbl("No se pudo abrir el archivo para escucharlo."); return }
     Lbl("Archivo: ${p.label}\nPosición: ${fmtP(p.pos.toLong())} de ${fmtP(p.dur.toLong())}${p.extra()}", 15)
     Slider(

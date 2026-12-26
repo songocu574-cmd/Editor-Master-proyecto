@@ -586,6 +586,15 @@ object Dsp {
         return Pcm(out, p.rate, p.ch)
     }
 
+    fun slice(p: Pcm, startMs: Long, lengthMs: Long, out: File, prog: Prog): Pcm {
+        val frameBytes = p.ch * 2L
+        val start = ((startMs.coerceAtLeast(0L) * p.rate / 1000) * frameBytes).coerceAtMost(p.bytes)
+        val requested = (lengthMs.coerceAtLeast(0L) * p.rate / 1000) * frameBytes
+        val count = minOf(requested, p.bytes - start)
+        PcmWriter(out, p.ch).use { wr -> copyRange(p.file, start, count, wr, prog) }
+        return Pcm(out, p.rate, p.ch)
+    }
+
     fun silence(durMs: Long, out: File): Pcm {
         PcmWriter(out, 2).use { it.zeros(44100L * durMs / 1000) }
         return Pcm(out, 44100, 2)

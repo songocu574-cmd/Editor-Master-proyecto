@@ -37,7 +37,7 @@ object Ops {
         return pub
     }
 
-    private fun publishVideo(f: File, name: String): Published =
+    fun publishVideo(f: File, name: String): Published =
         Output.publish(f, Output.unique(name, "mp4"), "video/mp4")
 
     // ---------- Ediciones sobre el audio abierto ----------
@@ -122,7 +122,7 @@ object Ops {
         return exportPcm(Dsp.toStereo(raw, prog), ext, name, prog)
     }
 
-    private fun videoAudio(v: Uri, durMs: Long, prog: Prog, label: String): Pcm {
+    fun videoAudio(v: Uri, durMs: Long, prog: Prog, label: String): Pcm {
         return try {
             Codec.decode(v, Work.tmp("va.pcm"), prog, label)
         } catch (e: IllegalStateException) {
