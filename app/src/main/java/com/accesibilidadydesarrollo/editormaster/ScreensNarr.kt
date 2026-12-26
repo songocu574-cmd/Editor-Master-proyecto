@@ -128,9 +128,9 @@ private fun FxMenuDialog(it0: NarrItem, idx: Int, onClose: () -> Unit, refresh: 
             Say.say("Efectos aplicados: ${it0.fxText()}. La narración dura ${spoken(it0.durMs)}")
         })
     }
-    FullDialog("Efectos de la narración $idx", onClose) {
+    FullDialog("Efectos de audio de la narración $idx", onClose) {
         @Suppress("UNUSED_VARIABLE") val r = rev
-        Lbl("Efectos actuales: ${it0.fxText()}.\nDuración de la voz: ${spoken(it0.durMs)}", 15)
+        Lbl("Efectos de audio actuales: ${it0.fxText()}.\nDuración de la voz: ${spoken(it0.durMs)}", 15)
         Btn("Combinaciones de voces especiales", color = C_PURPLE) { combos = true }
         for (d in EFFECTS + TONO_DEF) Btn(d.name, color = C_ORANGE, desc = "Efecto ${d.name} con presets") { def = d }
         Btn("Escuchar la narración con los efectos actuales", color = C_BLUE) {
@@ -333,7 +333,7 @@ fun NarrationStudio(title: String, noun: String, srcUri: Uri, srcName: String, b
                     val short = if (it0.text.length > 80) it0.text.take(80) + "..." else it0.text
                     Lbl("Narración ${i + 1} de ${items.size}: empieza en ${fmtP(it0.pos)}, termina en ${fmtP(it0.pos + it0.durMs)}, dura ${spoken(it0.durMs)}. ${modeName(it0.mode)}", 15)
                     Lbl("Texto: $short", 14)
-                    Lbl("Efectos: ${it0.fxText()}\nVolumen ${num(it0.vol)} por ciento. Ducking ${num(it0.duck)} por ciento.", 14)
+                    Lbl("Efectos de audio: ${it0.fxText()}\nVolumen ${num(it0.vol)} por ciento. Ducking ${num(it0.duck)} por ciento.", 14)
                     val who = "narración ${i + 1}"
                     Row(Modifier.fillMaxWidth()) {
                         Btn("Escuchar la voz", Modifier.weight(1f), desc = "Escuchar la voz de la $who") {
@@ -345,7 +345,7 @@ fun NarrationStudio(title: String, noun: String, srcUri: Uri, srcName: String, b
                     Btn("Cambiar el texto", desc = "Cambiar el texto de la $who. Se vuelve a generar con el narrador seleccionado") {
                         pl.pause(); pvOn = false; askFor = it0
                     }
-                    Btn("Efectos de esta narración", color = C_ORANGE, desc = "Efectos de la $who: eco, reverberación, robot, tono y más, con presets") { pvOn = false; fxFor = it0 }
+                    Btn("Añadir efecto de audio", color = C_ORANGE, desc = "Añadir o cambiar efectos de audio de la $who: radio antigua, teléfono, eco, reverberación, robot y tono") { pl.pause(); pvOn = false; fxFor = it0 }
                     Btn("Volumen y ducking", color = C_PURPLE, desc = "Volumen y ducking de la $who") { volFor = it0 }
                     Btn("Quitar la narración", color = C_RED, desc = "Quitar la $who") {
                         pvOn = false; dropClips(it0); items.remove(it0); refresh(); Say.say("Narración ${i + 1} quitada. Quedan ${items.size}")

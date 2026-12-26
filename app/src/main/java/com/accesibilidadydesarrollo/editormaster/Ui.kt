@@ -184,10 +184,12 @@ fun setParams(s: Map<String, MutableState<Double>>, def: EffectDef, v: Map<Strin
 }
 
 @Composable
-fun ScreenFrame(title: String, onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+fun ScreenFrame(title: String, onClose: () -> Unit, scroll: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
     val close = { if (Jobs.busy) Say.say("Espera a que termine el proceso en curso") else onClose() }
     BackHandler(onBack = close)
-    Column(Modifier.fillMaxSize().background(C_BG).systemBarsPadding().verticalScroll(rememberScrollState()).padding(12.dp)) {
+    val frameModifier = if (scroll) Modifier.fillMaxSize().background(C_BG).systemBarsPadding().verticalScroll(rememberScrollState()).padding(12.dp)
+        else Modifier.fillMaxSize().background(C_BG).systemBarsPadding().padding(12.dp)
+    Column(frameModifier) {
         Text(title, color = Color.White, fontSize = 22.sp, modifier = Modifier.padding(bottom = 8.dp).semantics { heading() })
         content()
         Btn("Cerrar", color = C_RED) { close() }
