@@ -1,6 +1,8 @@
 package com.accesibilidadydesarrollo.editormaster
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
@@ -54,7 +56,7 @@ private fun SoundTimelineEditor(source: Item, isVideo: Boolean, onBack: () -> Un
     ScreenFrame(if (isVideo) "Efectos de sonido para video" else "Efectos de sonido para audio", onBack) {
         CardBox(C_BLUE) {
             Lbl("Archivo: ${source.name}\nDuración: ${fmtP(player.dur.toLong())}", 15)
-            if (player.ok) PlayerPanel(player) else Btn(if (player.preparing) "Abriendo archivo…" else "No se pudo abrir el reproductor", color = if (player.preparing) C_TEAL else C_RED)
+            if (player.ok) PlayerPanel(player) else Btn(if (player.preparing) "Abriendo archivo…" else "No se pudo abrir el reproductor", color = if (player.preparing) C_TEAL else C_RED, onClick = {})
             Lbl("Reproduce y busca el punto exacto; usa los saltos de 0.1 segundos para ajustar la posición.", 14)
             Btn("Usar efecto de sonido aquí · ${fmtP(player.position().toLong())}", color = C_GREEN,
                 desc = "Usar ${selected?.name ?: "efecto seleccionado"} aquí, en la posición actual ${fmtP(player.position().toLong())}") {
@@ -98,7 +100,7 @@ private fun SoundTimelineEditor(source: Item, isVideo: Boolean, onBack: () -> Un
                     }
                     Row(Modifier.fillMaxWidth()) {
                         Btn("Escuchar", Modifier.weight(1f), C_TEAL, "Escuchar efecto ${entry.name}") {
-                            Jobs.run("Descargando ${entry.name}", true, block = { SoundLibrary.getFile(entry) }, onOk = { file ->
+                            Jobs.run("Descargando ${entry.name}", true, block = { SoundLibrary.getFileBlocking(entry) }, onOk = { file ->
                                 selected = entry
                                 if (Preview.play(Uri.fromFile(file))) Say.say("Escuchando ${entry.name}")
                                 else Say.say("No se pudo reproducir ${entry.name}")
@@ -148,7 +150,7 @@ private fun SoundTimelineEditor(source: Item, isVideo: Boolean, onBack: () -> Un
                 }
                 Row(Modifier.fillMaxWidth()) {
                     Btn("Escuchar", Modifier.weight(1f), desc = "Escuchar el efecto ${cue.name}") {
-                        Jobs.run("Preparando ${cue.name}", true, block = { SoundLibrary.getFile(SoundEntry(cue.name, cue.category, cue.url)) }, onOk = { if (!Preview.play(Uri.fromFile(it))) Say.say("No se pudo reproducir el efecto") })
+                        Jobs.run("Preparando ${cue.name}", true, block = { SoundLibrary.getFileBlocking(SoundEntry(cue.name, cue.category, cue.url)) }, onOk = { if (!Preview.play(Uri.fromFile(it))) Say.say("No se pudo reproducir el efecto") })
                     }
                     Btn("Quitar", Modifier.weight(1f), C_RED, desc = "Quitar ${cue.name} de la línea de tiempo; no borra el archivo del teléfono") {
                         cues.removeAt(index); if (selectedCueIndex == index) selectedCueIndex = -1 else if (selectedCueIndex > index) selectedCueIndex--; cuesRevision++; Say.say("Efecto quitado de la línea de tiempo. No se borró el archivo original")
