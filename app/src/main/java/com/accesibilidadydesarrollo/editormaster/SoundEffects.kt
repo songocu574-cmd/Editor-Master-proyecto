@@ -3,11 +3,8 @@ package com.accesibilidadydesarrollo.editormaster
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 import java.util.zip.ZipInputStream
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 import java.security.MessageDigest
 import java.text.Normalizer
 
@@ -30,25 +27,6 @@ object SoundLibrary {
 
     fun categories(): List<Category> {
         cached?.let { return it }
-        val json = App.ctx.assets.open("catalog.zip").use { asset ->
-            ZipInputStream(asset).use { zip ->
-                check(zip.nextEntry != null) { "El catálogo de efectos está vacío." }
-                zip.bufferedReader().use { it.readText() }
-            }
-        }
-        val root = JSONObject(json)
-        val arr = root.getJSONArray("categories")
-        val list = ArrayList<Category>(arr.length())
-        for (i in 0 until arr.length()) {
-            val c = arr.getJSONObject(i)
-            val ea = c.getJSONArray("effects")
-            val entries = ArrayList<SoundEntry>(ea.length())
-            for (j in 0 until ea.length()) {
-                val e = ea.getJSONObject(j)
-                entries.add(SoundEntry(e.getString("name"), c.getString("name"), e.getString("url")))
-            }
-            list.add(Category(c.getString("name"), entries))
-        }
         val bundled = ZipInputStream(App.ctx.assets.open("sound_effects.zip")).use { zip ->
             buildList {
                 while (true) {
@@ -61,7 +39,9 @@ object SoundLibrary {
                 }
             }
         }.sortedBy { norm(it.name) }
-        // Agrupa los sonidos incluidos por su nombre; no mueve ni altera el ZIP original.
+        require(bundled.isNotEmpty()) { "El ZIP local de efectos está vacío o no contiene audios compatibles." }
+
+        // El selector se alimenta exclusivamente del ZIP que Samuel compartió por WhatsApp.
         fun localCategory(name: String): String {
             val n = norm(name)
             return when {
@@ -78,16 +58,16 @@ object SoundLibrary {
                 else -> "Otros efectos"
             }
         }
-        bundled.groupBy { localCategory(it.name) }.toSortedMap().forEach { (name, entries) ->
-            list.add(0, Category("Incluidos · $name", entries))
+        val categories = bundled.groupBy { localCategory(it.name) }.toSortedMap().map { (name, entries) ->
+            Category(name, entries)
         }
-        return list.also { cached = it }
+        return categories.also { cached = it }
     }
 
     fun defaultCategoryIndex(cats: List<Category>): Int {
         val bundled = cats.indexOfFirst { it.name.startsWith("Incluidos · ") }
         if (bundled >= 0) return bundled
-        val i = cats.indexOfFirst { it.name == "36-WHOOSH" }
+        val i = cats.indexOfFirst { it.name == "Transiciones" }
         return if (i >= 0) i else 0
     }
 
@@ -104,6 +84,7 @@ object SoundLibrary {
     fun getFileBlocking(entry: SoundEntry): File = kotlinx.coroutines.runBlocking(Dispatchers.IO) { getFile(entry) }
 
     suspend fun getFile(entry: SoundEntry): File = withContext(Dispatchers.IO) {
+        require(entry.url.startsWith("bundled://")) { "Solo se permiten efectos del ZIP compartido e incluidos localmente." }
         cachedFile(entry)?.let { return@withContext it }
         val dir = File(App.ctx.cacheDir, "sound_effects")
         if (!dir.exists() && !dir.mkdirs()) throw IllegalStateException("No se pudo preparar la caché de efectos.")
@@ -133,23 +114,7 @@ object SoundLibrary {
                 return@withContext final
             } catch (e: Exception) { part.delete(); throw e }
         }
-        var conn: HttpURLConnection? = null
-        try {
-            conn = (URL(entry.url).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 20000; readTimeout = 30000; instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "EditorMaster/1.0 (Android)")
-            }
-            conn.connect()
-            if (conn.responseCode !in 200..299) throw IllegalStateException("Google Drive respondió HTTP ${conn.responseCode} al descargar ${entry.name}.")
-            val type = conn.contentType.orEmpty().lowercase()
-            if (type.contains("text/html") || type.contains("text/plain")) throw IllegalStateException("El enlace de ${entry.name} no entregó el audio. Puede requerir acceso o confirmación de Google Drive.")
-            conn.inputStream.use { input -> part.outputStream().buffered(65536).use { output -> input.copyTo(output, 65536) } }
-            if (!part.isFile || part.length() < 32 || !sniff(part)) throw IllegalStateException("La descarga de ${entry.name} no parece un audio compatible.")
-            val final = File(dir, "${entry.key}.${extension(entry.name)}")
-            if (!part.renameTo(final)) { part.copyTo(final, overwrite = true); part.delete() }
-            final
-        } catch (e: Exception) { part.delete(); throw e }
-        finally { conn?.disconnect() }
+        throw IllegalStateException("El efecto solicitado no pertenece al ZIP local compartido.")
     }
 
     private fun sniff(file: File): Boolean {

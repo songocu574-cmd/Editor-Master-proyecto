@@ -12,7 +12,6 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import android.net.Uri
@@ -27,20 +26,21 @@ private fun restoreCues(dst: MutableList<SoundCue>, src: List<CueSnapshot>) {
 }
 
 @Composable
-private fun VideoPreview(item: Item, player: PlayerState, cues: List<SoundCue>, cuesRevision: Int) {
+private fun VideoPreview(
+    item: Item,
+    player: PlayerState,
+    cues: List<SoundCue>,
+    cuesRevision: Int,
+    sharedPosition: MutableIntState,
+    sharedDuration: MutableIntState
+) {
     var videoView by remember(item.uri) { mutableStateOf<VideoView?>(null) }
-    var position by remember(item.uri) { mutableIntStateOf(0) }
-    LaunchedEffect(player.pos) { if (videoView?.isPlaying != true) { position = player.pos; try { videoView?.seekTo(position) } catch (_: Exception) { } } }
-    LaunchedEffect(player.ok) { if (player.ok) try { player.player.setVolume(0f, 0f) } catch (_: Exception) { } }
-    LaunchedEffect(videoView, player) {
-        player.onState = { isPlaying ->
-            try {
-                if (isPlaying) { videoView?.seekTo(player.pos); videoView?.start() }
-                else videoView?.pause()
-            } catch (_: Exception) { }
-        }
-    }
     var duration by remember(item.uri) { mutableIntStateOf(0) }
+    var prepared by remember(item.uri) { mutableStateOf(false) }
+    var playing by remember(item.uri) { mutableStateOf(false) }
+    var dragging by remember(item.uri) { mutableStateOf(false) }
+    var seekPendingUntil by remember(item.uri) { mutableLongStateOf(0L) }
+    val currentSeekPendingUntil by rememberUpdatedState(seekPendingUntil)
     val cueSnapshot = remember(cuesRevision) { cues.map(::copyCue) }
     var effectPlayers by remember(item.uri) { mutableStateOf(emptyList<android.media.MediaPlayer>()) }
     var scheduled by remember(item.uri) { mutableStateOf(emptyList<Runnable>()) }
@@ -51,30 +51,44 @@ private fun VideoPreview(item: Item, player: PlayerState, cues: List<SoundCue>, 
         effectPlayers.forEach { try { it.stop() } catch (_: Exception) { }; try { it.release() } catch (_: Exception) { } }
         effectPlayers = emptyList()
     }
-    LaunchedEffect(player.dur) { if (player.dur > 0) { duration = player.dur; try { videoView?.seekTo(player.pos) } catch (_: Exception) { } } }
-    DisposableEffect(item.uri) {
-        onDispose { stopEffects(); try { videoView?.stopPlayback() } catch (_: Exception) { } }
-    }
     LaunchedEffect(videoView) {
         while (videoView != null) {
+            val view = videoView
             try {
-                if (videoView?.isPlaying == true) position = videoView?.currentPosition ?: position
+                if (!dragging && android.os.SystemClock.uptimeMillis() >= currentSeekPendingUntil && view?.isPlaying == true) {
+                    sharedPosition.intValue = view.currentPosition.coerceIn(0, maxOf(0, duration))
+                }
             } catch (_: Exception) { }
             delay(100)
         }
     }
+    DisposableEffect(item.uri) {
+        onDispose { stopEffects(); try { videoView?.stopPlayback() } catch (_: Exception) { } }
+    }
     AndroidView(factory = { ctx ->
         VideoView(ctx).apply {
             setVideoURI(item.uri)
-            setOnPreparedListener { mp -> duration = mp.duration; mp.isLooping = false; mp.setVolume(1f, 1f); player.seek(mp.currentPosition); if (player.playing) start() }
-            setOnCompletionListener { position = duration; player.pause(); stopEffects() }
-            setOnErrorListener { _, _, _ -> Say.say("No se pudo reproducir el video"); player.pause(); stopEffects(); true }
+            setOnPreparedListener { mp ->
+                duration = mp.duration.coerceAtLeast(0)
+                sharedDuration.intValue = duration
+                prepared = true
+                mp.isLooping = false
+                mp.setVolume(1f, 1f)
+                val startAt = sharedPosition.intValue.coerceIn(0, duration)
+                seekTo(startAt)
+                if (playing) start()
+            }
+            setOnCompletionListener { sharedPosition.intValue = duration; playing = false; stopEffects() }
+            setOnErrorListener { _, what, extra ->
+                prepared = false; playing = false
+                Say.say("No se pudo reproducir el video. Error $what, detalle $extra")
+                stopEffects(); true
+            }
             videoView = this
         }
-    }, modifier = Modifier.fillMaxWidth().height(220.dp))
+    }, modifier = Modifier.fillMaxWidth().height(240.dp))
     fun playEffectsFrom(fromMs: Int) {
         stopEffects()
-        val sourceStartMs = player.position()
         val h = android.os.Handler(android.os.Looper.getMainLooper())
         val scheduledNow = ArrayList<Runnable>()
         val playersNow = ArrayList<android.media.MediaPlayer>()
@@ -91,7 +105,7 @@ private fun VideoPreview(item: Item, player: PlayerState, cues: List<SoundCue>, 
                 val vol = (cue.volume / 100.0).toFloat().coerceIn(0f, 1f)
                 fx.setVolume(vol, vol)
                 fx.setOnPreparedListener { media ->
-                    val now = try { videoView?.currentPosition ?: sourceStartMs } catch (_: Exception) { sourceStartMs }
+                    val now = try { videoView?.currentPosition ?: fromMs } catch (_: Exception) { fromMs }
                     val delayMs = cue.positionMs - now
                     if (delayMs <= 0L) {
                         val seekMs = (-delayMs).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
@@ -99,9 +113,9 @@ private fun VideoPreview(item: Item, player: PlayerState, cues: List<SoundCue>, 
                     } else {
                         val run = Runnable {
                             try {
-                                val now = videoView?.currentPosition ?: sourceStartMs
-                                val late = (now - cue.positionMs).coerceAtLeast(0)
-                                if (now < duration && late < 60000) { if (late > 0) media.seekTo(late.toInt()); media.start() }
+                                val current = videoView?.currentPosition ?: fromMs
+                                val late = (current - cue.positionMs).coerceAtLeast(0)
+                                if (current < duration && late < 60000) { if (late > 0) media.seekTo(late.toInt()); media.start() }
                             } catch (_: Exception) { }
                         }
                         scheduledNow.add(run); h.postDelayed(run, delayMs)
@@ -111,20 +125,56 @@ private fun VideoPreview(item: Item, player: PlayerState, cues: List<SoundCue>, 
             } catch (_: Exception) { }
         }
     }
-    Lbl("Vista previa del video: ${fmtP(position.toLong())} de ${fmtP(duration.toLong())}", 14)
+    Lbl("Vista previa del video${if (!prepared) " · cargando…" else ""}: ${fmtP(sharedPosition.intValue.toLong())} de ${fmtP(duration.toLong())}", 14)
     Row(Modifier.fillMaxWidth()) {
-        Btn(if (player.playing) "Pausar video" else "Reproducir video", Modifier.weight(1f), C_BLUE) {
-            if (player.playing) { player.pause(); stopEffects() }
-            else { player.seek(position); player.play(); playEffectsFrom(position) }
+        Btn(if (playing) "Pausar video" else "Reproducir video", Modifier.weight(1f), C_BLUE) {
+            val view = videoView
+            if (!prepared || view == null) Say.say("Espera a que cargue la vista previa del video")
+            else if (playing) {
+                try { view.pause() } catch (_: Exception) { }
+                sharedPosition.intValue = try { view.currentPosition } catch (_: Exception) { sharedPosition.intValue }
+                playing = false; stopEffects()
+            } else {
+                val at = sharedPosition.intValue.coerceIn(0, maxOf(0, duration))
+                try {
+                    view.seekTo(at); seekPendingUntil = android.os.SystemClock.uptimeMillis() + 1200
+                    view.start(); playing = true; playEffectsFrom(at)
+                } catch (_: Exception) { Say.say("No se pudo iniciar la vista previa") }
+            }
         }
-        Btn("Detener video", Modifier.weight(1f), C_PURPLE) { player.pause(); player.seek(0); position = 0; stopEffects(); try { videoView?.seekTo(0) } catch (_: Exception) { } }
+        Btn("Detener video", Modifier.weight(1f), C_PURPLE) {
+            try { videoView?.pause(); videoView?.seekTo(0) } catch (_: Exception) { }
+            sharedPosition.intValue = 0; playing = false
+            seekPendingUntil = android.os.SystemClock.uptimeMillis() + 1200
+            stopEffects()
+        }
     }
-    Slider(value = position.toFloat().coerceIn(0f, maxOf(1, duration).toFloat()),
-        onValueChange = { value -> position = (value / 100f).roundToInt() * 100; player.pause(); player.seek(position); stopEffects(); videoView?.seekTo(position) },
+    Slider(
+        value = sharedPosition.intValue.toFloat().coerceIn(0f, maxOf(1, duration).toFloat()),
+        onValueChange = { value ->
+            dragging = true
+            sharedPosition.intValue = ((value / 100f).roundToInt() * 100).coerceIn(0, maxOf(0, duration))
+        },
+        onValueChangeFinished = {
+            val target = sharedPosition.intValue
+            if (playing) {
+                try { videoView?.pause() } catch (_: Exception) { }
+                playing = false
+                stopEffects()
+            }
+            try {
+                seekPendingUntil = android.os.SystemClock.uptimeMillis() + 1200
+                videoView?.seekTo(target)
+            } catch (_: Exception) { }
+            dragging = false
+        },
         valueRange = 0f..maxOf(1, duration).toFloat(),
-        modifier = Modifier.semantics { contentDescription = "Barra de tiempo de vista previa para ${item.name}"; stateDescription = "${fmtP(position.toLong())} de ${fmtP(duration.toLong())}" })
+        modifier = Modifier.semantics {
+            contentDescription = "Barra de tiempo del video en intervalos de 100 milisegundos"
+            stateDescription = "${fmtP(sharedPosition.intValue.toLong())} de ${fmtP(duration.toLong())}"
+        }
+    )
 }
-
 
 @Composable
 fun SoundEffectsScreen(isVideo: Boolean, onClose: () -> Unit) {
@@ -165,6 +215,9 @@ private fun SoundTimelineEditor(source: Item, isVideo: Boolean, onBack: () -> Un
     var visibleLimit by remember(categoryIndex) { mutableIntStateOf(50) }
     @Suppress("UNUSED_VARIABLE") val favoriteListRevision = favoritesRevision
     val player = rememberPlayer(source.uri, source.name)
+    val videoPosition = remember(source.uri) { mutableIntStateOf(0) }
+    val videoDuration = remember(source.uri) { mutableIntStateOf(0) }
+    val editPosition = if (isVideo) videoPosition.intValue else player.position()
     var exportBusy by remember { mutableStateOf(false) }
     var previewStart by remember { mutableLongStateOf(0L) }
     var cueVolume by remember { mutableStateOf(100.0) }
@@ -177,13 +230,13 @@ private fun SoundTimelineEditor(source: Item, isVideo: Boolean, onBack: () -> Un
     fun addSelectedCue(entry: SoundEntry? = selected) {
         val e = entry
         if (e == null) Say.say("Elige primero un efecto en la lista")
-        else if (!player.ok) Say.say("Espera a que el archivo termine de abrirse")
+        else if (if (isVideo) videoDuration.intValue <= 0 else !player.ok) Say.say("Espera a que el archivo termine de abrirse")
         else {
             saveUndo()
-            cues.add(SoundCue(e.key, e.name, e.category, e.url, player.position().toLong().coerceAtLeast(0L), cueVolume))
+            cues.add(SoundCue(e.key, e.name, e.category, e.url, editPosition.toLong().coerceAtLeast(0L), cueVolume))
             selectedCueIndex = cues.lastIndex
             cuesRevision++
-            Say.say("${e.name} agregado en ${fmtP(player.position().toLong())}. El original se conserva")
+            Say.say("${e.name} agregado en ${fmtP(editPosition.toLong())}. El original se conserva")
             selected = null
         }
     }
@@ -191,13 +244,13 @@ private fun SoundTimelineEditor(source: Item, isVideo: Boolean, onBack: () -> Un
     @Suppress("UNUSED_VARIABLE") val cueListRevision = cuesRevision
     ScreenFrame(if (isVideo) "Efectos de sonido para video" else "Efectos de sonido para audio", onBack) {
         CardBox(C_BLUE) {
-            Lbl("Archivo: ${source.name}\nDuración: ${fmtP(player.dur.toLong())}", 15)
-            if (isVideo) VideoPreview(source, player, cues, cuesRevision)
+            Lbl("Archivo: ${source.name}\nDuración: ${fmtP((if (isVideo) videoDuration.intValue else player.dur).toLong())}", 15)
+            if (isVideo) VideoPreview(source, player, cues, cuesRevision, videoPosition, videoDuration)
             if (!isVideo) {
                 if (player.ok) PlayerPanel(player, seekStepMs = 100) else Btn(if (player.preparing) "Abriendo archivo…" else "No se pudo abrir el reproductor", color = if (player.preparing) C_TEAL else C_RED, onClick = {})
             }
             Lbl("Reproduce y busca el punto exacto; usa los saltos de 0.1 segundos para ajustar la posición.", 14)
-            Btn("Agregar efectos de sonido", color = C_GREEN,
+            Btn("Agregar efectos de sonido · ${fmtP(editPosition.toLong())}", color = C_GREEN,
                 desc = "Abrir el submenú de categorías de efectos de sonido") {
                 showCategories = !showCategories
                 showEffects = false
@@ -209,7 +262,7 @@ private fun SoundTimelineEditor(source: Item, isVideo: Boolean, onBack: () -> Un
         if (showCategories) CardBox(C_PURPLE) {
             if (!showEffects) {
                 Lbl("Categorías de efectos de sonido", 18)
-                Lbl("Elegí una categoría para abrir sus efectos. Los efectos del paquete local están agrupados en su propia categoría.", 14)
+                Lbl("Elegí una categoría para ver solo los 34 efectos que compartiste en el ZIP local.", 14)
                 Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
                     categories.forEachIndexed { index, category ->
                         Btn("${category.name} · ${category.effects.size} efectos", color = if (index == categoryIndex) C_TEAL else C_BTN,
@@ -253,7 +306,7 @@ private fun SoundTimelineEditor(source: Item, isVideo: Boolean, onBack: () -> Un
                                     }
                                 }
                                 Btn("Usar este efecto", color = C_BLUE,
-                                    desc = "Agregar ${entry.name} a la línea de tiempo en ${fmtP(player.position().toLong())}") {
+                                    desc = "Agregar ${entry.name} a la línea de tiempo en ${fmtP(editPosition.toLong())}") {
                                     previewRequest++; Preview.stop(); addSelectedCue(entry)
                                 }
                             }
@@ -275,9 +328,9 @@ private fun SoundTimelineEditor(source: Item, isVideo: Boolean, onBack: () -> Un
                     selectedCueIndex = if (selectedCueIndex in cues.indices) selectedCueIndex else cues.lastIndex
                     Say.say("Pista ${selectedCueIndex + 1} seleccionada. Coloca el reproductor y usa mover punto")
                 }
-                if (selectedCueIndex in cues.indices) Btn("Mover pista seleccionada aquí · ${fmtP(player.position().toLong())}", color = C_PURPLE) {
+                if (selectedCueIndex in cues.indices) Btn("Mover pista seleccionada aquí · ${fmtP(editPosition.toLong())}", color = C_PURPLE) {
                     saveUndo()
-                    cues[selectedCueIndex].positionMs = player.position().toLong().coerceAtLeast(0L)
+                    cues[selectedCueIndex].positionMs = editPosition.toLong().coerceAtLeast(0L)
                     cuesRevision++
                     Say.say("Posición de la pista ${selectedCueIndex + 1}: ${fmtP(cues[selectedCueIndex].positionMs)}")
                 }
@@ -287,7 +340,8 @@ private fun SoundTimelineEditor(source: Item, isVideo: Boolean, onBack: () -> Un
                 Lbl("${if (selectedCueIndex == index) "Seleccionada. " else ""}Pista ${index + 1}: ${cue.name}; categoría ${cue.category}; posición ${fmtP(cue.positionMs)}; volumen ${num(cue.volume)} por ciento.", 14)
                 Row(Modifier.fillMaxWidth()) {
                     Btn("Antes 0.1 s", Modifier.weight(1f)) { saveUndo(); cue.positionMs = (cue.positionMs - 100).coerceAtLeast(0L); cuesRevision++; Say.say("Posición ${fmtP(cue.positionMs)}") }
-                    Btn("Después 0.1 s", Modifier.weight(1f)) { saveUndo(); cue.positionMs = (cue.positionMs + 100).coerceAtMost(if (player.dur > 0) player.dur.toLong() else Long.MAX_VALUE); cuesRevision++; Say.say("Posición ${fmtP(cue.positionMs)}") }
+                    Btn("Después 0.1 s", Modifier.weight(1f)) { saveUndo(); val mediaDuration = if (isVideo) videoDuration.intValue else player.dur
+                    cue.positionMs = (cue.positionMs + 100).coerceAtMost(if (mediaDuration > 0) mediaDuration.toLong() else Long.MAX_VALUE); cuesRevision++; Say.say("Posición ${fmtP(cue.positionMs)}") }
                 }
                 Row(Modifier.fillMaxWidth()) {
                     Btn("Bajar volumen", Modifier.weight(1f)) { saveUndo(); cue.volume = (cue.volume - 10).coerceAtLeast(0.0); cuesRevision++; Say.say("Volumen ${num(cue.volume)} por ciento") }
@@ -304,7 +358,7 @@ private fun SoundTimelineEditor(source: Item, isVideo: Boolean, onBack: () -> Un
             }
         }
         Btn("Ajustar punto de vista previa · ${fmtP(previewStart)}", color = C_PURPLE, desc = "Ajustar inicio de la vista previa; actual ${fmtP(previewStart)}") {
-            previewStart = player.position().toLong().coerceAtLeast(0L)
+            previewStart = editPosition.toLong().coerceAtLeast(0L)
             Say.say("La vista previa empieza en ${fmtP(previewStart)}")
         }
         Btn("Escuchar la mezcla cerca del punto", color = C_TEAL) {
