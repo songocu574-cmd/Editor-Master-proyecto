@@ -12,10 +12,43 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import android.net.Uri
 import android.media.AudioManager
+
+// Serialize seeks: a late callback must never replace a newer requested position.
+private class VideoSeekCoordinator {
+    var media: android.media.MediaPlayer? = null
+    var desired: Int? = null
+    private var inFlight: Int? = null
+    val pending: Boolean get() = inFlight != null || desired != null
+
+    fun request(target: Int) {
+        desired = target
+        if (inFlight == null) startNext()
+    }
+    private fun startNext() {
+        val mp = media ?: return
+        val target = desired ?: return
+        desired = null
+        inFlight = target
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 26)
+                mp.seekTo(target.toLong(), android.media.MediaPlayer.SEEK_CLOSEST)
+            else mp.seekTo(target)
+        } catch (_: Exception) { inFlight = null; desired = null }
+    }
+    fun complete() {
+        inFlight = null
+        if (desired != null) startNext()
+    }
+    fun reset() { media = null; desired = null; inFlight = null }
+}
 
 private data class CueSnapshot(val key: String, val name: String, val category: String, val url: String, val positionMs: Long, val volume: Double)
 
@@ -39,8 +72,7 @@ private fun VideoPreview(
     var prepared by remember(item.uri) { mutableStateOf(false) }
     var playing by remember(item.uri) { mutableStateOf(false) }
     var dragging by remember(item.uri) { mutableStateOf(false) }
-    var seekPendingUntil by remember(item.uri) { mutableLongStateOf(0L) }
-    val currentSeekPendingUntil by rememberUpdatedState(seekPendingUntil)
+    val seekCoordinator = remember(item.uri) { VideoSeekCoordinator() }
     val cueSnapshot = remember(cuesRevision) { cues.map(::copyCue) }
     var effectPlayers by remember(item.uri) { mutableStateOf(emptyList<android.media.MediaPlayer>()) }
     var scheduled by remember(item.uri) { mutableStateOf(emptyList<Runnable>()) }
@@ -55,7 +87,7 @@ private fun VideoPreview(
         while (videoView != null) {
             val view = videoView
             try {
-                if (!dragging && android.os.SystemClock.uptimeMillis() >= currentSeekPendingUntil && view?.isPlaying == true) {
+                if (!dragging && !seekCoordinator.pending && view?.isPlaying == true) {
                     sharedPosition.intValue = view.currentPosition.coerceIn(0, maxOf(0, duration))
                 }
             } catch (_: Exception) { }
@@ -63,7 +95,7 @@ private fun VideoPreview(
         }
     }
     DisposableEffect(item.uri) {
-        onDispose { stopEffects(); try { videoView?.stopPlayback() } catch (_: Exception) { } }
+        onDispose { stopEffects(); seekCoordinator.reset(); try { videoView?.stopPlayback() } catch (_: Exception) { } }
     }
     AndroidView(factory = { ctx ->
         VideoView(ctx).apply {
@@ -74,8 +106,9 @@ private fun VideoPreview(
                 prepared = true
                 mp.isLooping = false
                 mp.setVolume(1f, 1f)
-                val startAt = sharedPosition.intValue.coerceIn(0, duration)
-                seekTo(startAt)
+                seekCoordinator.media = mp
+                mp.setOnSeekCompleteListener { seekCoordinator.complete() }
+                seekCoordinator.request(sharedPosition.intValue.coerceIn(0, duration))
                 if (playing) start()
             }
             setOnCompletionListener { sharedPosition.intValue = duration; playing = false; stopEffects() }
@@ -125,6 +158,18 @@ private fun VideoPreview(
             } catch (_: Exception) { }
         }
     }
+    fun seekVideo(requestedMs: Int) {
+        if (!prepared || videoView == null) { Say.say("Espera a que cargue el video"); return }
+        val target = requestedMs.coerceIn(0, maxOf(0, duration))
+        sharedPosition.intValue = target
+        seekCoordinator.request(target)
+    }
+    fun adjustVideo(delta: Int) {
+        if (!prepared) { Say.say("Espera a que cargue el video"); return }
+        if (playing) { try { videoView?.pause() } catch (_: Exception) { }; playing = false; stopEffects() }
+        seekVideo((sharedPosition.intValue.toLong() + delta).coerceIn(0L, duration.toLong()).toInt())
+        Say.say(fmtP(sharedPosition.intValue.toLong()))
+    }
     Lbl("Vista previa del video${if (!prepared) " · cargando…" else ""}: ${fmtP(sharedPosition.intValue.toLong())} de ${fmtP(duration.toLong())}", 14)
     Row(Modifier.fillMaxWidth()) {
         Btn(if (playing) "Pausar video" else "Reproducir video", Modifier.weight(1f), C_BLUE) {
@@ -132,22 +177,26 @@ private fun VideoPreview(
             if (!prepared || view == null) Say.say("Espera a que cargue la vista previa del video")
             else if (playing) {
                 try { view.pause() } catch (_: Exception) { }
-                sharedPosition.intValue = try { view.currentPosition } catch (_: Exception) { sharedPosition.intValue }
+                if (!seekCoordinator.pending) sharedPosition.intValue = try { view.currentPosition } catch (_: Exception) { sharedPosition.intValue }
                 playing = false; stopEffects()
             } else {
                 val at = sharedPosition.intValue.coerceIn(0, maxOf(0, duration))
                 try {
-                    view.seekTo(at); seekPendingUntil = android.os.SystemClock.uptimeMillis() + 1200
+                    seekVideo(at)
                     view.start(); playing = true; playEffectsFrom(at)
                 } catch (_: Exception) { Say.say("No se pudo iniciar la vista previa") }
             }
         }
         Btn("Detener video", Modifier.weight(1f), C_PURPLE) {
-            try { videoView?.pause(); videoView?.seekTo(0) } catch (_: Exception) { }
-            sharedPosition.intValue = 0; playing = false
-            seekPendingUntil = android.os.SystemClock.uptimeMillis() + 1200
+            try { videoView?.pause() } catch (_: Exception) { }
+            playing = false
+            seekVideo(0)
             stopEffects()
         }
+    }
+    Row(Modifier.fillMaxWidth()) {
+        Btn("Atrasar 0.1 s", Modifier.weight(1f), C_PURPLE, "Atrasar el video 100 milisegundos") { adjustVideo(-100) }
+        Btn("Adelantar 0.1 s", Modifier.weight(1f), C_PURPLE, "Adelantar el video 100 milisegundos") { adjustVideo(100) }
     }
     Slider(
         value = sharedPosition.intValue.toFloat().coerceIn(0f, maxOf(1, duration).toFloat()),
@@ -157,21 +206,20 @@ private fun VideoPreview(
         },
         onValueChangeFinished = {
             val target = sharedPosition.intValue
-            if (playing) {
-                try { videoView?.pause() } catch (_: Exception) { }
-                playing = false
-                stopEffects()
-            }
-            try {
-                seekPendingUntil = android.os.SystemClock.uptimeMillis() + 1200
-                videoView?.seekTo(target)
-            } catch (_: Exception) { }
+            if (playing) { try { videoView?.pause() } catch (_: Exception) { }; playing = false; stopEffects() }
+            seekVideo(target)
             dragging = false
         },
         valueRange = 0f..maxOf(1, duration).toFloat(),
-        modifier = Modifier.semantics {
-            contentDescription = "Barra de tiempo del video en intervalos de 100 milisegundos"
+        modifier = Modifier.clearAndSetSemantics {
+            contentDescription = "Barra de tiempo del video, ajustes de 100 milisegundos"
             stateDescription = "${fmtP(sharedPosition.intValue.toLong())} de ${fmtP(duration.toLong())}"
+            progressBarRangeInfo = ProgressBarRangeInfo(sharedPosition.intValue.toFloat().coerceIn(0f, maxOf(1, duration).toFloat()), 0f..maxOf(1, duration).toFloat())
+            setProgress { value ->
+                val current = sharedPosition.intValue.toFloat()
+                when { value > current -> adjustVideo(100); value < current -> adjustVideo(-100); else -> Unit }
+                true
+            }
         }
     )
 }
