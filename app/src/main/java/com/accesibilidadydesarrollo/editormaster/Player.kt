@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
 const val END = Int.MAX_VALUE
 
@@ -120,14 +121,21 @@ fun rememberPlayer(uri: Uri, label: String): PlayerState {
 }
 
 @Composable
-fun PlayerPanel(p: PlayerState, seekButtons: Boolean = true) {
+fun PlayerPanel(p: PlayerState, seekButtons: Boolean = true, seekStepMs: Int = 0) {
     if (p.preparing) { Lbl("Preparando el archivo para reproducirlo..."); return }
     if (!p.ok) { Lbl("No se pudo abrir el archivo para escucharlo."); return }
     Lbl("Archivo: ${p.label}\nPosición: ${fmtP(p.pos.toLong())} de ${fmtP(p.dur.toLong())}${p.extra()}", 15)
     Slider(
-        value = p.pos.toFloat(), onValueChange = { p.seek(it.toInt()) },
+        value = p.pos.toFloat(), onValueChange = { value ->
+            val raw = value.toInt()
+            val snapped = if (seekStepMs > 0) (raw.toDouble() / seekStepMs).roundToInt() * seekStepMs else raw
+            p.seek(snapped.coerceIn(0, p.dur))
+        },
         valueRange = 0f..maxOf(1, p.dur).toFloat(),
-        modifier = Modifier.semantics { stateDescription = "Posición ${fmt(p.pos.toLong())} de ${fmt(p.dur.toLong())}" }
+        modifier = Modifier.semantics {
+            contentDescription = "Posición del reproductor para ${p.label}"
+            stateDescription = "${fmt(p.pos.toLong())} de ${fmt(p.dur.toLong())}"
+        }
     )
     Btn(if (p.playing) "Pausar" else "Reproducir") { p.toggle() }
     if (seekButtons) {

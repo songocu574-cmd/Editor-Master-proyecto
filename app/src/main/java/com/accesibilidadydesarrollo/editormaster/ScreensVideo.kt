@@ -3,6 +3,13 @@ package com.accesibilidadydesarrollo.editormaster
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.material3.Slider
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun VideoCutScreen(first: Item, onClose: () -> Unit) {
@@ -61,12 +68,56 @@ fun VideoMusicScreen(onClose: () -> Unit) {
 }
 
 @Composable
+fun VideoSplitScreen(first: Item, onClose: () -> Unit) {
+    var video by remember { mutableStateOf(first) }
+    val partCountState = remember(video.uri) { mutableStateOf(2.0) }
+    val parts = partCountState.value.toInt()
+    var duration by remember(video.uri) { mutableLongStateOf(video.dur.takeIf { it > 0 } ?: 0L) }
+    var choosingVideo by remember { mutableStateOf(false) }
+    val videoPlayer = rememberPlayer(video.uri, video.name)
+    LaunchedEffect(video.uri) {
+        duration = if (video.dur > 0L) video.dur
+        else withContext(Dispatchers.IO) { VideoOps.meta(video.uri).first }
+    }
+    LaunchedEffect(videoPlayer.dur) { if (videoPlayer.dur > 0) duration = videoPlayer.dur.toLong() }
+    ScreenFrame("Dividir video", onClose) {
+        Lbl("Video: ${video.name}\nDuración: ${fmtP(duration)}", 15)
+        PlayerPanel(videoPlayer, seekButtons = false)
+        Lbl("Vista previa y posición para dividir", 14)
+        Slider(value = videoPlayer.position().toFloat().coerceIn(0f, maxOf(1, videoPlayer.dur).toFloat()),
+            onValueChange = { videoPlayer.pause(); videoPlayer.seek((it / 100f).roundToInt() * 100) },
+            valueRange = 0f..maxOf(1, videoPlayer.dur).toFloat(),
+            modifier = Modifier.semantics { contentDescription = "Barra de tiempo del video para dividir"; stateDescription = "${fmtP(videoPlayer.position().toLong())} de ${fmtP(duration)}" })
+        val maximum = minOf(100L, duration / 100L).toInt().coerceAtLeast(2)
+        CardBox(C_PURPLE) {
+            Stepper("Cantidad de fragmentos iguales", partCountState, { 2.0 }, { maximum.toDouble() },
+                listOf(1.0 to "1 fragmento"), fmtv = { it.toInt().toString() + if (it.toInt() == 1) " fragmento" else " fragmentos" })
+            Lbl("Se crearán $parts archivos de aproximadamente ${fmtP(duration / parts)} cada uno. El original se conserva.", 14)
+        }
+        Btn("Dividir y exportar", color = C_BLUE) {
+            if (duration <= 0) { Say.say("No se pudo leer la duración del video"); return@Btn }
+            if (parts !in 2..maximum) { Say.say("Elige entre 2 y $maximum fragmentos"); return@Btn }
+            Dlg.text("Nombre de los fragmentos", "Nombre base para los archivos", baseOf(video.name)) { name ->
+                videoPlayer.pause()
+                Jobs.run("Dividiendo video en $parts fragmentos", bg = Ops.MSG_VIDEO,
+                    block = { Ops.splitVideo(video.uri, parts, name, it) },
+                    onOk = { outputs -> Dlg.msg("División terminada", outputs.joinToString("\n") { it.name }) })
+            }
+        }
+        Btn("Elegir otro video") { choosingVideo = true }
+    }
+    if (choosingVideo) FilePicker(Kind.VIDEO, "Elegir video para dividir", { video = it; choosingVideo = false }, { choosingVideo = false })
+}
+
+@Composable
 fun VideoMergeScreen(onClose: () -> Unit) {
     val vids = remember { mutableStateListOf<TrackItem>() }
     ScreenFrame("Fusionar videos", onClose) {
+        Lbl("Agrega y ordena los videos como en Fusionar audios. Puedes escuchar, sustituir, quitar y cambiar el orden antes de exportar.", 14)
         TrackList(Kind.VIDEO, "video", "Video", C_TEAL, false, false, vids)
         Btn("Exportar", color = C_BLUE) {
-            if (vids.size < 2) { Say.say("Agrega al menos dos videos"); return@Btn }
+            if (vids.isEmpty()) { Say.say("Agrega al menos un video"); return@Btn }
+            if (vids.size == 1) { Say.say("Agrega otro video para fusionar"); return@Btn }
             val uris = vids.map { it.item.uri }
             Dlg.text("Nombre del video", "Escribe el nombre del video fusionado", baseOf(vids[0].item.name)) { name ->
                 Jobs.run("Exportando video fusionado", bg = Ops.MSG_VIDEO, block = { Ops.mergeVideos(uris, name, it) }, onOk = { Dlg.done(it) })

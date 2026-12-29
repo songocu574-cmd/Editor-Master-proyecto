@@ -7,5 +7,7 @@ class EditorApp : Application() {
         super.onCreate()
         App.ctx = this
         Work.cleanOld()
+        ensureReleaseChannel(this)
+        UpdateNotificationSchedule.ensureScheduled(this)
     }
 }

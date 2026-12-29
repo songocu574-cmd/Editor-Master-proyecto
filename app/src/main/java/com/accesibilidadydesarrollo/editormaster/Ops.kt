@@ -148,9 +148,27 @@ object Ops {
     }
 
     fun mergeVideos(uris: List<Uri>, name: String, prog: Prog): Published {
+        require(uris.size >= 2) { "Agrega al menos dos videos para fusionar." }
         val out = Work.tmp("merge.mp4")
         VideoOps.merge(uris, out, prog)
         return publishVideo(out, name)
+    }
+
+    fun splitVideo(src: Uri, parts: Int, baseName: String, prog: Prog): List<Published> {
+        val durationMs = VideoOps.meta(src).first
+        require(durationMs >= 200) { "No se pudo leer la duración del video." }
+        require(parts in 2..minOf(100L, durationMs / 100L).toInt()) { "El número de fragmentos es demasiado alto para la duración del video." }
+        val outputs = ArrayList<Published>(parts)
+        for (i in 0 until parts) {
+            prog.check()
+            val start = durationMs * i / parts
+            val end = durationMs * (i + 1) / parts
+            val out = Work.tmp("split_${i + 1}.mp4")
+            VideoOps.cut(src, listOf(0L to start, end to VideoOps.END_MS), out,
+                SubProg(prog, "Dividiendo video: fragmento ${i + 1} de $parts", i * 100 / parts, (i + 1) * 100 / parts))
+            outputs.add(publishVideo(out, "${baseName}_parte_${(i + 1).toString().padStart(2, '0')}"))
+        }
+        return outputs
     }
 
     fun imageAudioVideo(audio: Uri, image: Uri, fmtId: String, q: Int, name: String, prog: Prog): Published {

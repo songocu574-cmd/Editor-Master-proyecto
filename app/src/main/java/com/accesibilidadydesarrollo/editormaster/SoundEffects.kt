@@ -9,6 +9,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.text.Normalizer
 
 class SoundCue(
     val key: String,
@@ -48,10 +49,25 @@ object SoundLibrary {
             }
             list.add(Category(c.getString("name"), entries))
         }
+        val bundled = ZipInputStream(App.ctx.assets.open("sound_effects.zip")).use { zip ->
+            buildList {
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    if (!entry.isDirectory && entry.name.substringAfterLast('.', "").lowercase() in setOf("mp3", "wav", "m4a", "ogg", "aac", "flac")) {
+                        val name = entry.name.substringAfterLast('/')
+                        add(SoundEntry(name, "Incluidos en la aplicación", "bundled://$name"))
+                    }
+                    zip.closeEntry()
+                }
+            }
+        }.sortedBy { norm(it.name) }
+        if (bundled.isNotEmpty()) list.add(Category("Efectos incluidos en la aplicación", bundled))
         return list.also { cached = it }
     }
 
     fun defaultCategoryIndex(cats: List<Category>): Int {
+        val bundled = cats.indexOfFirst { it.name == "Efectos incluidos en la aplicación" }
+        if (bundled >= 0) return bundled
         val i = cats.indexOfFirst { it.name == "36-WHOOSH" }
         return if (i >= 0) i else 0
     }
@@ -73,6 +89,31 @@ object SoundLibrary {
         val dir = File(App.ctx.cacheDir, "sound_effects")
         if (!dir.exists() && !dir.mkdirs()) throw IllegalStateException("No se pudo preparar la caché de efectos.")
         val part = File(dir, "${entry.key}.download")
+        if (entry.url.startsWith("bundled://")) {
+            try {
+                val wantedName = entry.url.removePrefix("bundled://")
+                val wanted = "Audio Library sources/" + wantedName
+                fun assetKey(name: String): String = Normalizer.normalize(name, Normalizer.Form.NFD)
+                    .replace(Regex("\\p{M}+"), "").lowercase().replace(Regex("[^a-z0-9.]"), "")
+                var found = false
+                ZipInputStream(App.ctx.assets.open("sound_effects.zip")).use { zip ->
+                    while (true) {
+                        val z = zip.nextEntry ?: break
+                        if (z.name == wanted || assetKey(z.name.substringAfterLast('/')) == assetKey(wantedName)) {
+                            part.outputStream().buffered(65536).use { output -> zip.copyTo(output, 65536) }
+                            found = true
+                            break
+                        }
+                        zip.closeEntry()
+                    }
+                }
+                if (!found) throw IllegalStateException("No se encontró el recurso incluido ${entry.name}.")
+                if (part.length() < 32 || !sniff(part)) throw IllegalStateException("El recurso incluido ${entry.name} no parece un audio compatible.")
+                val final = File(dir, "${entry.key}.${extension(entry.name)}")
+                if (!part.renameTo(final)) { part.copyTo(final, overwrite = true); part.delete() }
+                return@withContext final
+            } catch (e: Exception) { part.delete(); throw e }
+        }
         var conn: HttpURLConnection? = null
         try {
             conn = (URL(entry.url).openConnection() as HttpURLConnection).apply {

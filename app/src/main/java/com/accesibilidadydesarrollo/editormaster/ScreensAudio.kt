@@ -110,7 +110,13 @@ fun PitchTempoScreen(t: ToolCtx) {
             if (semis.value == 0.0 && tempo.value == 100.0) { Say.say("No hay cambios que exportar. Cambia el tono o el tempo."); return@Btn }
             pl.pause()
             val s = semis.value; val tp = tempo.value
-            exportEdit(t.item.name, "_tono_tempo", Dsp.pitchTempoLabel(s, tp), { Ops.pitchTempo(t.v, s, tp, it) })
+            val jobTitle = Dsp.pitchTempoLabel(s, tp)
+            val suffix = when {
+                s != 0.0 && tp != 100.0 -> "_tono_tempo"
+                s != 0.0 -> "_tono"
+                else -> "_tempo"
+            }
+            exportEdit(t.item.name, suffix, jobTitle, { Ops.pitchTempo(t.v, s, tp, it) })
         }
     }
 }

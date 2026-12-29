@@ -1,12 +1,16 @@
 package com.accesibilidadydesarrollo.editormaster
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -24,6 +28,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.systemBarsPadding
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -63,8 +70,49 @@ fun LinkButtons() {
 @Composable
 fun AboutScreen(onClose: () -> Unit) {
     val ctx = LocalContext.current
+    var notificationsAllowed by remember {
+        mutableStateOf(Build.VERSION.SDK_INT < 33 || ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
+    }
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        notificationsAllowed = granted
+        if (granted) UpdateNotificationSchedule.checkNow(ctx)
+        Say.say(if (granted) "Avisos de actualizaciones activados" else "Permiso de avisos no concedido; puedes cambiarlo en los ajustes de Android")
+    }
+    var updateResult by remember { mutableStateOf<String?>(null) }
+    var releaseUrl by remember { mutableStateOf<String?>(null) }
+    var checking by remember { mutableStateOf(false) }
     ScreenFrame("Acerca de y tutorial", onClose) {
+        Lbl("Editor Master · versión ${BuildConfig.VERSION_NAME}", 16)
+        Btn("Comprobar actualizaciones oficiales", color = C_BLUE, desc = "Consultar ahora las versiones publicadas en GitHub") {
+            if (checking) { Say.say("Ya se está comprobando"); return@Btn }
+            if (Jobs.busy) { Say.say("Espera a que termine el proceso actual antes de comprobar"); return@Btn }
+            checking = true; updateResult = "Consultando lanzamientos oficiales de GitHub…"; releaseUrl = null
+            Jobs.run("Comprobando actualizaciones", indet = true, block = {
+                ReleaseChecker.check(BuildConfig.VERSION_NAME)
+            }, onOk = { result ->
+                checking = false
+                updateResult = result.message
+                releaseUrl = result.url
+                Say.say(if (result.updateAvailable) "Hay una actualización publicada" else "Comprobación terminada")
+            })
+        }
+        updateResult?.let { Lbl(it, 14) }
+        releaseUrl?.let { url -> Btn("Abrir lanzamiento oficial en GitHub", color = C_GREEN) { openLink(ctx, url, "el lanzamiento oficial") } }
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (!notificationsAllowed) {
+                Btn("Activar avisos de nuevas versiones", color = C_BLUE, desc = "Permitir avisos cuando se publique una nueva versión estable") {
+                    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+                Lbl("Android 13 o posterior requiere tu permiso para mostrar notificaciones. Si lo deniegas, puedes habilitarlo después en los ajustes del sistema.", 14)
+            } else {
+                Lbl("La comprobación en segundo plano está programada aproximadamente cada 24 horas con conexión. Android puede retrasarla, y los avisos también dependen de que estén habilitados en Ajustes y en el canal de notificaciones.", 14)
+            }
+        } else {
+            Lbl("La app consulta versiones estables en segundo plano aproximadamente cada 24 horas cuando Android lo permita y hay conexión. El horario exacto depende del sistema y del ahorro de batería.", 14)
+        }
+        Lbl("El aviso aparece una sola vez por lanzamiento publicado e incluye versión y notas, y al tocarlo abre la página oficial. La comprobación manual también sigue disponible. No se instalan APK automáticamente: instala solo desde el lanzamiento oficial; Android puede requerir la firma original del desarrollador para actualizar sobre una instalación existente.", 14)
         LinkButtons()
+        Lbl("Tutorial de uso", 20)
         for ((t, b) in TUTORIAL) { Lbl(t, 17); Lbl(b, 15) }
         Btn("Copiar el tutorial") {
             val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
@@ -103,41 +151,61 @@ fun MainMenu() {
 
     if (welcome) {
         FullDialog("Bienvenido a Editor Master", {}) {
+            Lbl("Este tutorial aparece una sola vez. Puedes volver a abrirlo desde Acerca de y tutorial.", 15)
+            for ((title, body) in TUTORIAL) { Lbl(title, 17); Lbl(body, 14) }
             LinkButtons()
             Btn("Continuar", color = C_BLUE) { prefs.edit().putBoolean("bienvenida_vista", true).apply(); welcome = false }
         }
         return
     }
 
+    val audioTools = listOf<Pair<String, () -> Unit>>(
+        "Tono y tempo" to { tool { PitchTempoScreen(it) } },
+        "Cortar audio" to { tool { TrimEndsScreen(it) } },
+        "Quitar fragmento" to { tool { FragmentScreen(it) } },
+        "Insertar silencio" to { tool { SilenceScreen(it) } },
+        "Eliminar silencios" to { tool { TrimSilenceScreen(it) } },
+        "Desvanecimiento" to { tool { FadeScreen(it) } },
+        "Narración" to { tool { NarrationScreen(it) } },
+        "Normalizar volumen" to { tool { SimpleOpScreen("Normalizar volumen", "Normalizando niveles", "_normalizado", it) { v, p -> Ops.normalize(v, p) } } },
+        "Invertir audio" to { tool { SimpleOpScreen("Invertir audio", "Invirtiendo el audio", "_invertido", it) { v, p -> Ops.reverse(v, p) } } },
+        "Efectos de audio" to { effectsMenu = true },
+        "Biblioteca de efectos de sonido para audio" to { Nav.push { SoundEffectsScreen(false) { Nav.pop() } } },
+        "Fusionar audios" to { Nav.push { TracksScreen(false) { Nav.pop() } } },
+        "Mezclar audios" to { Nav.push { TracksScreen(true) { Nav.pop() } } },
+        "Ducking con audio" to { Nav.push { DuckScreen(false) { Nav.pop() } } }
+    )
+    val videoTools = listOf<Pair<String, () -> Unit>>(
+        "Añadir efectos de sonido" to { Nav.push { SoundEffectsScreen(true) { Nav.pop() } } },
+        "Cortar video" to { video { v -> Nav.push { VideoCutScreen(v) { Nav.pop() } } } },
+        "Dividir video" to { video { v -> Nav.push { VideoSplitScreen(v) { Nav.pop() } } } },
+        "Video a audio" to { video { v -> Dlg.format(baseOf(v.name)) { ext, name -> Jobs.run("Exportando audio del video", bg = Ops.MSG_AUDIO, block = { Ops.videoToAudio(v.uri, ext, name, it) }, onOk = { Dlg.done(it) }) } } },
+        "Narrar un video" to { video { v -> Nav.push { VideoNarrationScreen(v) { Nav.pop() } } } },
+        "Música a un video" to { Nav.push { VideoMusicScreen { Nav.pop() } } },
+        "Ducking en un video" to { Nav.push { DuckScreen(true) { Nav.pop() } } },
+        "Fusionar videos" to { Nav.push { VideoMergeScreen { Nav.pop() } } },
+        "Imagen y audio a video" to { Nav.push { ImageVideoScreen { Nav.pop() } } }
+    )
+    var search by remember { mutableStateOf("") }
+    val query = search.trim()
+    val filteredAudio = audioTools.filter { query.isEmpty() || it.first.contains(query, ignoreCase = true) }
+    val filteredVideo = videoTools.filter { query.isEmpty() || it.first.contains(query, ignoreCase = true) }
     Column(Modifier.fillMaxSize().background(C_BG).systemBarsPadding().verticalScroll(rememberScrollState()).padding(12.dp)) {
-        Text("Editor Master", color = Color.White, fontSize = 24.sp, modifier = Modifier.padding(bottom = 8.dp).semantics { heading() })
-        Btn("Tono y tempo", color = C_PURPLE) { tool { PitchTempoScreen(it) } }
-        Btn("Cortar audio", color = C_PURPLE) { tool { TrimEndsScreen(it) } }
-        Btn("Quitar fragmento", color = C_PURPLE) { tool { FragmentScreen(it) } }
-        Btn("Insertar silencio", color = C_PURPLE) { tool { SilenceScreen(it) } }
-        Btn("Eliminar silencios", color = C_PURPLE) { tool { TrimSilenceScreen(it) } }
-        Btn("Desvanecimiento", color = C_PURPLE) { tool { FadeScreen(it) } }
-        Btn("Narración", color = C_PURPLE) { tool { NarrationScreen(it) } }
-        Btn("Normalizar volumen", color = C_PURPLE) { tool { SimpleOpScreen("Normalizar volumen", "Normalizando niveles", "_normalizado", it) { v, p -> Ops.normalize(v, p) } } }
-        Btn("Invertir audio", color = C_PURPLE) { tool { SimpleOpScreen("Invertir audio", "Invirtiendo el audio", "_invertido", it) { v, p -> Ops.reverse(v, p) } } }
-        Btn("Efectos de audio", color = C_PURPLE) { effectsMenu = true }
-        Btn("Biblioteca de efectos de sonido para audio", color = C_GREEN) { Nav.push { SoundEffectsScreen(false) { Nav.pop() } } }
-        Btn("Biblioteca de efectos de sonido para video", color = C_TEAL) { Nav.push { SoundEffectsScreen(true) { Nav.pop() } } }
-        Btn("Fusionar audios", color = C_PURPLE) { Nav.push { TracksScreen(false) { Nav.pop() } } }
-        Btn("Mezclar audios", color = C_PURPLE) { Nav.push { TracksScreen(true) { Nav.pop() } } }
-        Btn("Ducking con audio", color = C_PURPLE) { Nav.push { DuckScreen(false) { Nav.pop() } } }
-        Btn("Cortar video", color = C_TEAL) { video { v -> Nav.push { VideoCutScreen(v) { Nav.pop() } } } }
-        Btn("Video a audio", color = C_TEAL) {
-            video { v -> Dlg.format(baseOf(v.name)) { ext, name ->
-                Jobs.run("Exportando audio del video", bg = Ops.MSG_AUDIO, block = { Ops.videoToAudio(v.uri, ext, name, it) }, onOk = { Dlg.done(it) })
-            } }
+        Text("Editor Master", color = Color.White, fontSize = 26.sp, modifier = Modifier.padding(bottom = 8.dp).semantics { heading() })
+        Field("Buscar herramienta", search, { search = it }, modifier = Modifier.fillMaxWidth())
+        if (filteredAudio.isNotEmpty()) CardBox(C_PURPLE) {
+            Text("Audio", color = Color.White, fontSize = 21.sp, modifier = Modifier.padding(bottom = 4.dp).semantics { heading() })
+            Lbl("Editar, combinar y dar forma al sonido", 14)
+            filteredAudio.forEach { (label, action) -> Btn(label, color = if (label.startsWith("Biblioteca")) C_GREEN else C_PURPLE, desc = "Audio: $label") { action() } }
         }
-        Btn("Narrar un video", color = C_TEAL) { video { v -> Nav.push { VideoNarrationScreen(v) { Nav.pop() } } } }
-        Btn("Música a un video", color = C_TEAL) { Nav.push { VideoMusicScreen { Nav.pop() } } }
-        Btn("Ducking en un video", color = C_TEAL) { Nav.push { DuckScreen(true) { Nav.pop() } } }
-        Btn("Fusionar videos", color = C_TEAL) { Nav.push { VideoMergeScreen { Nav.pop() } } }
-        Btn("Imagen y audio a video", color = C_TEAL) { Nav.push { ImageVideoScreen { Nav.pop() } } }
-        Btn("Acerca de y tutorial", color = C_BLUE) { Nav.push { AboutScreen { Nav.pop() } } }
+        if (filteredVideo.isNotEmpty()) CardBox(C_TEAL) {
+            Text("Video", color = Color.White, fontSize = 21.sp, modifier = Modifier.padding(bottom = 4.dp).semantics { heading() })
+            Lbl("Cortar, narrar, musicalizar y exportar", 14)
+            filteredVideo.forEach { (label, action) -> Btn(label, color = if (label.startsWith("Biblioteca")) C_GREEN else C_TEAL, desc = "Video: $label") { action() } }
+        }
+        if (filteredAudio.isEmpty() && filteredVideo.isEmpty()) Lbl("No se encontraron herramientas. Prueba otra búsqueda.", 15)
+        Text("Información", color = Color.White, fontSize = 21.sp, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp).semantics { heading() })
+        Btn("Acerca de y tutorial · versión ${BuildConfig.VERSION_NAME}", color = C_BLUE) { Nav.push { AboutScreen { Nav.pop() } } }
         Btn("Cerrar aplicación", color = C_RED) {
             if (Jobs.busy) Say.say("Espera a que termine el proceso en curso") else { Say.say("Aplicación cerrada"); (ctx as? android.app.Activity)?.finish() }
         }
