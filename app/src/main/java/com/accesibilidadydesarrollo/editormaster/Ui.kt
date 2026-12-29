@@ -56,10 +56,10 @@ fun Btn(text: String, modifier: Modifier = Modifier.fillMaxWidth(), color: Color
             .background(color)
             .combinedClickable(
                 role = Role.Button,
-                onLongClickLabel = if (onLong != null) "Vista previa o más opciones" else null,
+                onLongClickLabel = if (onLong != null) "Acción alternativa: ${desc ?: text}" else null,
                 onLongClick = if (onLong != null) ({ Say.vib(); onLong() }) else null,
                 onClick = { Say.vib(); onClick() })
-            .semantics(mergeDescendants = true) { if (desc != null) contentDescription = desc }
+            .semantics(mergeDescendants = true) { contentDescription = desc ?: text }
             .padding(horizontal = 10.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) { Text(text, color = Color.White, fontSize = 15.sp, textAlign = TextAlign.Center) }
@@ -83,7 +83,7 @@ fun CardBox(border: Color = C_ORANGE, content: @Composable ColumnScope.() -> Uni
 fun Field(hint: String, value: String, onChange: (String) -> Unit, singleLine: Boolean = true, numeric: Boolean = false,
           modifier: Modifier = Modifier.fillMaxWidth()) {
     OutlinedTextField(
-        value = value, onValueChange = onChange, modifier = modifier, singleLine = singleLine,
+        value = value, onValueChange = onChange, modifier = modifier.semantics { contentDescription = hint }, singleLine = singleLine,
         label = { Text(hint) },
         textStyle = TextStyle(color = Color.White, fontSize = 16.sp),
         keyboardOptions = if (numeric) KeyboardOptions(keyboardType = KeyboardType.Number) else KeyboardOptions.Default,
