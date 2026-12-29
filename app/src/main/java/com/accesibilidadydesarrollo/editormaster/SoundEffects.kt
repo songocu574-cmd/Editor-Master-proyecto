@@ -61,12 +61,31 @@ object SoundLibrary {
                 }
             }
         }.sortedBy { norm(it.name) }
-        if (bundled.isNotEmpty()) list.add(Category("Efectos incluidos en la aplicación", bundled))
+        // Agrupa los sonidos incluidos por su nombre; no mueve ni altera el ZIP original.
+        fun localCategory(name: String): String {
+            val n = norm(name)
+            return when {
+                n.contains("camera") || n.contains("camara") -> "Cámara"
+                n.contains("clic") || n.contains("click") || n.contains("teclado") -> "Clics y teclado"
+                n.contains("dinero") || n.contains("registradora") -> "Dinero"
+                n.contains("notificacion") || n.contains("notification") || n.contains("ding") || n.startsWith("din_") -> "Notificaciones"
+                n.contains("whoosh") || n.contains("swish") || n.contains("transicion") -> "Transiciones"
+                n.contains("expresion") -> "Expresiones"
+                n.contains("comico") -> "Cómicos"
+                n.contains("aplausos") || n.contains("coro") || n.contains("arpa") -> "Musicales y aplausos"
+                n.contains("pop") || n.contains("burbuja") -> "Pop y burbujas"
+                n.contains("reloj") -> "Reloj"
+                else -> "Otros efectos"
+            }
+        }
+        bundled.groupBy { localCategory(it.name) }.toSortedMap().forEach { (name, entries) ->
+            list.add(0, Category("Incluidos · $name", entries))
+        }
         return list.also { cached = it }
     }
 
     fun defaultCategoryIndex(cats: List<Category>): Int {
-        val bundled = cats.indexOfFirst { it.name == "Efectos incluidos en la aplicación" }
+        val bundled = cats.indexOfFirst { it.name.startsWith("Incluidos · ") }
         if (bundled >= 0) return bundled
         val i = cats.indexOfFirst { it.name == "36-WHOOSH" }
         return if (i >= 0) i else 0

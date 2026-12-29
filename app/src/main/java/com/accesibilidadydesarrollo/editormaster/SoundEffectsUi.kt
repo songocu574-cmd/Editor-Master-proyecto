@@ -66,7 +66,7 @@ private fun VideoPreview(item: Item, player: PlayerState, cues: List<SoundCue>, 
     AndroidView(factory = { ctx ->
         VideoView(ctx).apply {
             setVideoURI(item.uri)
-            setOnPreparedListener { mp -> duration = mp.duration; mp.isLooping = false; mp.setVolume(0f, 0f); player.seek(mp.currentPosition) }
+            setOnPreparedListener { mp -> duration = mp.duration; mp.isLooping = false; mp.setVolume(1f, 1f); player.seek(mp.currentPosition); if (player.playing) start() }
             setOnCompletionListener { position = duration; player.pause(); stopEffects() }
             setOnErrorListener { _, _, _ -> Say.say("No se pudo reproducir el video"); player.pause(); stopEffects(); true }
             videoView = this
@@ -91,9 +91,8 @@ private fun VideoPreview(item: Item, player: PlayerState, cues: List<SoundCue>, 
                 val vol = (cue.volume / 100.0).toFloat().coerceIn(0f, 1f)
                 fx.setVolume(vol, vol)
                 fx.setOnPreparedListener { media ->
-                    val elapsed = (sourceStartMs - fromMs).coerceAtLeast(0)
-                    val cueOffset = cue.positionMs - fromMs
-                    val delayMs = cueOffset - elapsed
+                    val now = try { videoView?.currentPosition ?: sourceStartMs } catch (_: Exception) { sourceStartMs }
+                    val delayMs = cue.positionMs - now
                     if (delayMs <= 0L) {
                         val seekMs = (-delayMs).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
                         try { if (seekMs > 0) media.seekTo(seekMs); media.start() } catch (_: Exception) { }
@@ -116,12 +115,12 @@ private fun VideoPreview(item: Item, player: PlayerState, cues: List<SoundCue>, 
     Row(Modifier.fillMaxWidth()) {
         Btn(if (player.playing) "Pausar video" else "Reproducir video", Modifier.weight(1f), C_BLUE) {
             if (player.playing) { player.pause(); stopEffects() }
-            else { player.pos = position; playEffectsFrom(position); player.play() }
+            else { player.seek(position); player.play(); playEffectsFrom(position) }
         }
-        Btn("Detener video", Modifier.weight(1f), C_PURPLE) { player.pos = 0; player.pause(); stopEffects(); try { videoView?.seekTo(0) } catch (_: Exception) { } }
+        Btn("Detener video", Modifier.weight(1f), C_PURPLE) { player.pause(); player.seek(0); position = 0; stopEffects(); try { videoView?.seekTo(0) } catch (_: Exception) { } }
     }
     Slider(value = position.toFloat().coerceIn(0f, maxOf(1, duration).toFloat()),
-        onValueChange = { value -> position = (value / 100f).roundToInt() * 100; player.pos = position; player.pause(); stopEffects(); videoView?.seekTo(position) },
+        onValueChange = { value -> position = (value / 100f).roundToInt() * 100; player.pause(); player.seek(position); stopEffects(); videoView?.seekTo(position) },
         valueRange = 0f..maxOf(1, duration).toFloat(),
         modifier = Modifier.semantics { contentDescription = "Barra de tiempo de vista previa para ${item.name}"; stateDescription = "${fmtP(position.toLong())} de ${fmtP(duration.toLong())}" })
 }
@@ -148,6 +147,9 @@ fun SoundEffectsScreen(isVideo: Boolean, onClose: () -> Unit) {
 private fun SoundTimelineEditor(source: Item, isVideo: Boolean, onBack: () -> Unit) {
     val categories = remember { SoundLibrary.categories() }
     var categoryIndex by remember { mutableIntStateOf(SoundLibrary.defaultCategoryIndex(categories)) }
+    var showCategories by remember { mutableStateOf(false) }
+    var showEffects by remember { mutableStateOf(false) }
+    var previewRequest by remember { mutableIntStateOf(0) }
     var selected by remember { mutableStateOf<SoundEntry?>(null) }
     var onlyFavorites by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
@@ -195,57 +197,69 @@ private fun SoundTimelineEditor(source: Item, isVideo: Boolean, onBack: () -> Un
                 if (player.ok) PlayerPanel(player, seekStepMs = 100) else Btn(if (player.preparing) "Abriendo archivo…" else "No se pudo abrir el reproductor", color = if (player.preparing) C_TEAL else C_RED, onClick = {})
             }
             Lbl("Reproduce y busca el punto exacto; usa los saltos de 0.1 segundos para ajustar la posición.", 14)
-            Btn("Agregar efectos de sonido · ${fmtP(player.position().toLong())}", color = C_GREEN,
-                desc = "Agregar el efecto seleccionado a la línea de tiempo en ${fmtP(player.position().toLong())}") { addSelectedCue() }
-        }
-        CardBox(C_PURPLE) {
-            Lbl("Catálogo en línea: 36 categorías y 1,005 efectos. También hay 34 efectos seleccionados incluidos en la aplicación, disponibles sin conexión.", 14)
-            Field("Buscar en esta categoría", query, { query = it })
-            Spinner("Categoría de efectos", categories.map { it.name }, categoryIndex) { categoryIndex = it; selected = null; query = ""; visibleLimit = 50; Preview.stop() }
-            Btn(if (onlyFavorites) "Mostrar toda la categoría" else "Ver favoritos de esta categoría", color = C_ORANGE) { onlyFavorites = !onlyFavorites }
-            Lbl("Categoría predeterminada: ${categories.getOrNull(SoundLibrary.defaultCategoryIndex(categories))?.name ?: "primera categoría"} (whoosh).", 14)
-            Lbl("Efecto elegido: ${selected?.name ?: "ninguno"}", 15)
-            if (shown.isEmpty()) Lbl("No hay efectos en este filtro.", 14)
-            else Lbl("Mostrando ${minOf(visibleLimit, shown.size)} de ${shown.size} efectos. Busca para reducir la lista.", 14)
-            if (selected != null) {
-                Lbl("Volumen inicial del próximo efecto", 14)
-                Row(Modifier.fillMaxWidth()) {
-                    Btn("Bajar volumen", Modifier.weight(1f)) { cueVolume = (cueVolume - 10).coerceAtLeast(0.0); Say.say("Volumen ${num(cueVolume)} por ciento") }
-                    Btn("Subir volumen", Modifier.weight(1f)) { cueVolume = (cueVolume + 10).coerceAtMost(300.0); Say.say("Volumen ${num(cueVolume)} por ciento") }
-                }
-                Lbl("Volumen ${num(cueVolume)} por ciento", 14)
+            Btn("Agregar efectos de sonido", color = C_GREEN,
+                desc = "Abrir el submenú de categorías de efectos de sonido") {
+                showCategories = !showCategories
+                showEffects = false
+                selected = null
+                previewRequest++
+                Preview.stop()
             }
-            val displayed = shown.take(visibleLimit)
-            if (shown.isNotEmpty() && displayed.isNotEmpty()) {
+        }
+        if (showCategories) CardBox(C_PURPLE) {
+            if (!showEffects) {
+                Lbl("Categorías de efectos de sonido", 18)
+                Lbl("Elegí una categoría para abrir sus efectos. Los efectos del paquete local están agrupados en su propia categoría.", 14)
                 Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
-                displayed.forEach { entry ->
-                    var favorite by remember(entry.key) { mutableStateOf(SoundLibrary.isFavorite(entry.key)) }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        androidx.compose.material3.Text(entry.name, color = Color.White, modifier = Modifier
-                            .weight(1f).semantics { contentDescription = "${entry.name}, ${entry.category}" }.padding(8.dp))
-                    }
-                    Row(Modifier.fillMaxWidth()) {
-                        Btn("Escuchar", Modifier.weight(1f), C_TEAL, "Escuchar efecto ${entry.name}") {
-                            Jobs.run(if (entry.url.startsWith("bundled://")) "Preparando ${entry.name}" else "Descargando ${entry.name}", true, block = { SoundLibrary.getFileBlocking(entry) }, onOk = { file ->
-                                selected = entry
-                                if (Preview.play(Uri.fromFile(file))) Say.say("Escuchando ${entry.name}")
-                                else Say.say("No se pudo reproducir ${entry.name}")
-                            })
-                        }
-                        Btn("Usar", Modifier.weight(1f), C_BLUE, "Agregar el efecto ${entry.name} a la posición actual de la línea de tiempo") {
-                            Preview.stop(); addSelectedCue(entry)
-                        }
-                    }
-                    Row(Modifier.fillMaxWidth()) {
-                        Btn(if (favorite) "Quitar favorito" else "Agregar a favorito", Modifier.weight(1f),
-                            if (favorite) C_ORANGE else C_BTN, "${if (favorite) "Quitar de" else "Agregar a"} favoritos: ${entry.name}") {
-                            favorite = !favorite; SoundLibrary.setFavorite(entry.key, favorite); favoritesRevision++
-                            if (onlyFavorites && !favorite) Say.say("Quitado de favoritos; ya no aparece en este filtro")
-                            else Say.say(if (favorite) "Agregado a favoritos" else "Quitado de favoritos")
+                    categories.forEachIndexed { index, category ->
+                        Btn("${category.name} · ${category.effects.size} efectos", color = if (index == categoryIndex) C_TEAL else C_BTN,
+                            desc = "Abrir la categoría ${category.name}, ${category.effects.size} efectos") {
+                            categoryIndex = index; selected = null; query = ""; visibleLimit = 50
+                            onlyFavorites = false; previewRequest++; Preview.stop(); showEffects = true
                         }
                     }
                 }
-                if (displayed.size < shown.size) Btn("Cargar 50 más", color = C_BLUE) { visibleLimit += 50 }
+            } else {
+                Lbl("Efectos de sonido · ${categories.getOrNull(categoryIndex)?.name.orEmpty()}", 18)
+                Btn("Volver a categorías", color = C_BTN) { selected = null; previewRequest++; Preview.stop(); showEffects = false }
+                Field("Buscar en esta categoría", query, { query = it })
+                Btn(if (onlyFavorites) "Mostrar todos los efectos" else "Ver solo favoritos", color = C_ORANGE) { onlyFavorites = !onlyFavorites }
+                val displayed = shown.take(visibleLimit)
+                Lbl(if (shown.isEmpty()) "No hay efectos en este filtro." else "Mostrando ${displayed.size} de ${shown.size} efectos", 14)
+                Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    displayed.forEach { entry ->
+                        val isSelected = selected?.key == entry.key
+                        val isFavorite = SoundLibrary.isFavorite(entry.key)
+                        CardBox(if (isSelected) C_TEAL else C_BTN) {
+                            Btn(if (isSelected) "▶ ${entry.name} · seleccionado" else "▶ ${entry.name}", color = if (isSelected) C_TEAL else C_BTN,
+                                desc = "Reproducir la vista previa del efecto ${entry.name}") {
+                                selected = entry
+                                previewRequest++
+                                val request = previewRequest
+                                Preview.stop()
+                                Jobs.run(if (entry.url.startsWith("bundled://")) "Preparando ${entry.name}" else "Descargando ${entry.name}", true,
+                                    block = { SoundLibrary.getFileBlocking(entry) }, onOk = { file ->
+                                        if (request == previewRequest && showCategories && showEffects && selected?.key == entry.key) {
+                                            if (!Preview.play(Uri.fromFile(file))) Say.say("No se pudo reproducir ${entry.name}")
+                                            else Say.say("Reproduciendo ${entry.name}")
+                                        }
+                                    })
+                            }
+                            if (isSelected) {
+                                Spinner("Opciones para ${entry.name}", listOf("Elegir acción", if (isFavorite) "Quitar de favoritos" else "Marcar como favorito"), 0) { action ->
+                                    if (action == 1) {
+                                        SoundLibrary.setFavorite(entry.key, !isFavorite); favoritesRevision++
+                                        Say.say(if (isFavorite) "Quitado de favoritos" else "Agregado a favoritos")
+                                    }
+                                }
+                                Btn("Usar este efecto", color = C_BLUE,
+                                    desc = "Agregar ${entry.name} a la línea de tiempo en ${fmtP(player.position().toLong())}") {
+                                    previewRequest++; Preview.stop(); addSelectedCue(entry)
+                                }
+                            }
+                        }
+                    }
+                    if (displayed.size < shown.size) Btn("Cargar 50 más", color = C_BLUE) { visibleLimit += 50 }
                 }
             }
         }
@@ -319,6 +333,6 @@ private fun SoundTimelineEditor(source: Item, isVideo: Boolean, onBack: () -> Un
             }
         }
         Lbl("El video exportado es un archivo nuevo con los efectos aplicados. El original no se modifica; las pistas separadas se conservan hasta salir de esta edición.", 13)
-        Btn("Volver a elegir archivo", color = C_TEAL) { Preview.stop(); player.pause(); onBack() }
+        Btn("Volver a elegir archivo", color = C_TEAL) { Preview.stop(); player.pause(); showCategories = false; showEffects = false; onBack() }
     }
 }
