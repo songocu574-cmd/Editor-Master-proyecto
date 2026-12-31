@@ -73,6 +73,14 @@ object Ops {
     fun previewPitchTempo(uri: Uri, startMs: Long, semis: Double, tempo: Double, prog: Prog): File =
         toPreviewWav(Dsp.pitchTempo(window(uri, startMs, 8000, prog), semis, tempo, prog), prog)
 
+    fun equalizer(v: Pcm, bands: List<EqBand>, prog: Prog): Pcm =
+        commitSafe(EqDsp.apply(v, bands, Work.tmp("eq.pcm"), prog))
+
+    fun previewEqualizer(uri: Uri, startMs: Long, bands: List<EqBand>, prog: Prog): File {
+        val w = window(uri, startMs, 8000, prog)
+        return toPreviewWav(EqDsp.apply(w, bands, Work.tmp("eq_preview.pcm"), prog), prog, "eq_preview.wav")
+    }
+
     fun previewEffect(uri: Uri, startMs: Long, id: String, params: Map<String, Double>, prog: Prog): File {
         val w = window(uri, startMs, 8000, prog)
         return toPreviewWav(Dsp.effect(w, id, params, Work.tmp("pvfx.pcm"), prog, "Renderizando efecto"), prog)

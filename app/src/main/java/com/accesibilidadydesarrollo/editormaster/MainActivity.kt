@@ -161,6 +161,7 @@ fun MainMenu() {
 
     val audioTools = listOf<Pair<String, () -> Unit>>(
         "Tono y tempo" to { tool { PitchTempoScreen(it) } },
+        "Ecualizador" to { tool { EqualizerScreen(it) } },
         "Cortar audio" to { tool { TrimEndsScreen(it) } },
         "Quitar fragmento" to { tool { FragmentScreen(it) } },
         "Insertar silencio" to { tool { SilenceScreen(it) } },
