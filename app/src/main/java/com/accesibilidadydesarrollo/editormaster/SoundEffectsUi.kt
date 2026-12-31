@@ -227,7 +227,7 @@ private fun VideoPreview(
 
 @Composable
 fun SoundEffectsScreen(isVideo: Boolean, initial: Item? = null, onClose: () -> Unit) {
-    var source by remember { mutableStateOf(initial) } }
+    var source by remember { mutableStateOf(initial) }
     var adding by remember { mutableStateOf(false) }
     if (source == null) {
         ScreenFrame(if (isVideo) "Efectos de sonido para video" else "Efectos de sonido para audio", onClose) {
