@@ -10,6 +10,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.IntentCompat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -33,17 +34,37 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
+    private val permissionRevision = mutableIntStateOf(0)
+    private val sharedUri = mutableStateOf<Uri?>(null)
+    private val sharedError = mutableStateOf<String?>(null)
+
+    private fun acceptSharedIntent(intent: Intent?) {
+        val u = when (intent?.action) {
+            Intent.ACTION_VIEW, Intent.ACTION_EDIT -> intent.data
+            Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+            else -> null
+        }
+        if (u == null) { sharedUri.value = null; return }
+        try {
+            sharedUri.value = u; sharedError.value = null
+        } catch (e: Exception) { sharedError.value = "No se pudo abrir el archivo compartido: ${e.message}" }
+    }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); acceptSharedIntent(intent) }
+
     private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        permissionRevision.intValue++
         if (Perms.hasMedia()) Say.say("Permisos concedidos") else Say.say("Sin permiso para ver tus archivos. Puedes elegir archivos con el selector del sistema.")
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        acceptSharedIntent(intent)
         Perms.requestMedia = { permLauncher.launch(Perms.media()) }
         setContent {
             val v = androidx.compose.ui.platform.LocalView.current
             SideEffect { Say.view = v }
-            AppRoot()
+            AppRoot(sharedUri.value, sharedError.value, permissionRevision.intValue) { sharedUri.value = null; sharedError.value = null }
         }
         if (!Perms.hasMedia()) Perms.requestMedia?.invoke()
     }
@@ -68,7 +89,7 @@ fun LinkButtons() {
 }
 
 @Composable
-fun AboutScreen(onClose: () -> Unit) {
+fun AboutScreen(onClose: () -> Unit, permissionRevision: Int = 0) {
     val ctx = LocalContext.current
     var notificationsAllowed by remember {
         mutableStateOf(Build.VERSION.SDK_INT < 33 || ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
@@ -83,6 +104,17 @@ fun AboutScreen(onClose: () -> Unit) {
     var checking by remember { mutableStateOf(false) }
     ScreenFrame("Acerca de y tutorial", onClose) {
         Lbl("Editor Master · versión ${BuildConfig.VERSION_NAME}", 16)
+        @Suppress("UNUSED_VARIABLE") val permissionRevisionSeen = permissionRevision
+        CardBox(C_TEAL) {
+            Lbl("Permisos de la aplicación",18)
+            val mediaAudio = ctx.checkSelfPermission(Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED || (Build.VERSION.SDK_INT < 33 && ctx.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED)
+            val mediaVideo = ctx.checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED || (Build.VERSION.SDK_INT < 33 && ctx.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED)
+            val mic = ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            val notifications = Build.VERSION.SDK_INT < 33 || ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            Lbl("Audio: ${if(mediaAudio) "concedido" else "no concedido"}\nVideo: ${if(mediaVideo) "concedido" else "no concedido"}\nMicrófono para búsqueda por voz: ${if(mic) "concedido" else "no concedido"}\nNotificaciones: ${if(notifications) "concedido" else "no concedido"}",14)
+            Btn("Revisar permisos de archivos"){Perms.requestMedia?.invoke()}
+            if(Build.VERSION.SDK_INT>=33 && !notifications) Btn("Activar permiso de notificaciones",color=C_BLUE){notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)}
+        }
         Btn("Comprobar actualizaciones oficiales", color = C_BLUE, desc = "Consultar ahora las versiones publicadas en GitHub") {
             if (checking) { Say.say("Ya se está comprobando"); return@Btn }
             if (Jobs.busy) { Say.say("Espera a que termine el proceso actual antes de comprobar"); return@Btn }
@@ -110,7 +142,7 @@ fun AboutScreen(onClose: () -> Unit) {
         } else {
             Lbl("La app consulta versiones estables en segundo plano aproximadamente cada 24 horas cuando Android lo permita y hay conexión. El horario exacto depende del sistema y del ahorro de batería.", 14)
         }
-        Lbl("El aviso aparece una sola vez por lanzamiento publicado e incluye versión y notas, y al tocarlo abre la página oficial. La comprobación manual también sigue disponible. No se instalan APK automáticamente: instala solo desde el lanzamiento oficial; Android puede requerir la firma original del desarrollador para actualizar sobre una instalación existente.", 14)
+
         LinkButtons()
         Lbl("Tutorial de uso", 20)
         for ((t, b) in TUTORIAL) { Lbl(t, 17); Lbl(b, 15) }
@@ -123,18 +155,18 @@ fun AboutScreen(onClose: () -> Unit) {
 }
 
 @Composable
-fun AppRoot() {
+fun AppRoot(sharedUri: Uri? = null, sharedError: String? = null, permissionRevision: Int = 0, clearShared: () -> Unit = {}) {
     MaterialTheme(colorScheme = darkColorScheme()) {
         Surface(color = C_BG, modifier = Modifier.fillMaxSize()) {
             val top = Nav.stack.lastOrNull()
-            if (top != null) key(top) { top() } else MainMenu()
+            if (top != null) key(top) { top() } else MainMenu(sharedUri, sharedError, permissionRevision, clearShared)
             DialogHost()
         }
     }
 }
 
 @Composable
-fun MainMenu() {
+fun MainMenu(sharedUri: Uri? = null, sharedError: String? = null, permissionRevision: Int = 0, clearShared: () -> Unit = {}) {
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("EditorMasterAjustes", Context.MODE_PRIVATE) }
     var welcome by remember { mutableStateOf(!prefs.getBoolean("bienvenida_vista", false)) }
@@ -149,6 +181,36 @@ fun MainMenu() {
     }
     fun video(action: (Item) -> Unit) { if (Jobs.busy) { Say.say("Espera a que termine el proceso en curso"); return }; pickVideo = action }
 
+    val sharedItem = remember(sharedUri) { sharedUri?.let { try { Scanner.describeShared(it) } catch (e: Exception) { null } } }
+    if (sharedUri != null && !welcome) {
+        FullDialog("Editar archivo recibido", { clearShared() }) {
+            if (sharedItem == null) {
+                Lbl(sharedError ?: "No se pudo reconocer el archivo compartido. Verifica que sea un audio o video compatible.", 15)
+                Btn("Cerrar", color = C_RED) { clearShared() }
+            } else {
+                val item = sharedItem
+                Lbl("Archivo listo: ${item.name}\n${infoLine(item)}\nEl original se conserva.", 15)
+                if (item.ext in setOf("MP3","WAV","M4A","AAC","OGG","FLAC")) {
+                    val choices: List<Pair<String, @Composable (ToolCtx) -> Unit>> = listOf(
+                        "Tono y tempo" to { PitchTempoScreen(it) }, "Ecualizador de 3 bandas" to { EqualizerScreen(it) },
+                        "Audio 3D" to { SpatialAudioScreen(false,it) }, "Audio 8D" to { SpatialAudioScreen(true,it) },
+                        "Cortar audio" to { TrimEndsScreen(it) }
+                    )
+                    choices.forEach { (label, screen) -> Btn(label,color=C_BLUE) {
+                        Jobs.run("Importando archivo compartido", block={ Ops.importAudio(item.uri,it) }, onOk={ pcm -> Nav.push { ToolHost(item,pcm,screen) }; clearShared() })
+                    } }
+                    Btn("Efectos de sonido",color=C_GREEN) { Nav.push { SoundEffectsScreen(false,item){Nav.pop()} }; clearShared() }
+                } else {
+                    Btn("Cortar video",color=C_TEAL) { Nav.push { VideoCutScreen(item){Nav.pop()} }; clearShared() }
+                    Btn("Dividir video",color=C_TEAL) { Nav.push { VideoSplitScreen(item){Nav.pop()} }; clearShared() }
+                    Btn("Efectos de sonido",color=C_GREEN) { Nav.push { SoundEffectsScreen(true,item){Nav.pop()} }; clearShared() }
+                }
+                Btn("Cerrar", color=C_RED) { clearShared() }
+            }
+        }
+        return
+    }
+
     if (welcome) {
         FullDialog("Bienvenido a Editor Master", {}) {
             Lbl("Este tutorial aparece una sola vez. Puedes volver a abrirlo desde Acerca de y tutorial.", 15)
@@ -161,7 +223,9 @@ fun MainMenu() {
 
     val audioTools = listOf<Pair<String, () -> Unit>>(
         "Tono y tempo" to { tool { PitchTempoScreen(it) } },
-        "Ecualizador" to { tool { EqualizerScreen(it) } },
+        "Ecualizador de 3 bandas" to { tool { EqualizerScreen(it) } },
+        "Audio 3D" to { tool { SpatialAudioScreen(false, it) } },
+        "Audio 8D" to { tool { SpatialAudioScreen(true, it) } },
         "Cortar audio" to { tool { TrimEndsScreen(it) } },
         "Quitar fragmento" to { tool { FragmentScreen(it) } },
         "Insertar silencio" to { tool { SilenceScreen(it) } },
@@ -206,7 +270,7 @@ fun MainMenu() {
         }
         if (filteredAudio.isEmpty() && filteredVideo.isEmpty()) Lbl("No se encontraron herramientas. Prueba otra búsqueda.", 15)
         Text("Información", color = Color.White, fontSize = 21.sp, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp).semantics { heading() })
-        Btn("Acerca de y tutorial · versión ${BuildConfig.VERSION_NAME}", color = C_BLUE) { Nav.push { AboutScreen { Nav.pop() } } }
+        Btn("Acerca de y tutorial · versión ${BuildConfig.VERSION_NAME}", color = C_BLUE) { Nav.push { AboutScreen({ Nav.pop() }, permissionRevision) } }
         Btn("Cerrar aplicación", color = C_RED) {
             if (Jobs.busy) Say.say("Espera a que termine el proceso en curso") else { Say.say("Aplicación cerrada"); (ctx as? android.app.Activity)?.finish() }
         }

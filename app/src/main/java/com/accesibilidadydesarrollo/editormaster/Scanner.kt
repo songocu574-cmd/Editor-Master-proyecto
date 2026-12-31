@@ -40,6 +40,18 @@ object Scanner {
     private val cache = HashMap<Kind, List<Item>>()
     fun cached(k: Kind): List<Item>? = cache[k]
 
+    fun describeShared(uri: Uri): Item {
+        val it = describe(uri)
+        val mime = try { App.ctx.contentResolver.getType(uri).orEmpty() } catch (_: Exception) { "" }
+        val kind = when {
+            mime.startsWith("audio/") || it.ext in setOf("MP3", "WAV", "M4A", "AAC", "OGG", "FLAC") -> Kind.AUDIO
+            mime.startsWith("video/") || it.ext in setOf("MP4", "M4V", "3GP", "MKV", "WEBM", "MOV") -> Kind.VIDEO
+            else -> throw IllegalArgumentException("El tipo de archivo no es compatible")
+        }
+        if (kind == Kind.VIDEO && it.dur <= 0L) throw IllegalArgumentException("No se pudo leer la duración del video")
+        return it
+    }
+
     suspend fun scan(kind: Kind, force: Boolean = false): List<Item> {
         if (!force) cache[kind]?.let { return it }
         val list = withContext(Dispatchers.IO) { query(kind) }

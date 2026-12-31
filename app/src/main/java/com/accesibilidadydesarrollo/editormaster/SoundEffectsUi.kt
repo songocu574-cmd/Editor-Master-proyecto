@@ -2,6 +2,7 @@ package com.accesibilidadydesarrollo.editormaster
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.viewinterop.AndroidView
@@ -225,8 +226,8 @@ private fun VideoPreview(
 }
 
 @Composable
-fun SoundEffectsScreen(isVideo: Boolean, onClose: () -> Unit) {
-    var source by remember { mutableStateOf<Item?>(null) }
+fun SoundEffectsScreen(isVideo: Boolean, initial: Item? = null, onClose: () -> Unit) {
+    var source by remember { mutableStateOf(initial) } }
     var adding by remember { mutableStateOf(false) }
     if (source == null) {
         ScreenFrame(if (isVideo) "Efectos de sonido para video" else "Efectos de sonido para audio", onClose) {
@@ -311,9 +312,9 @@ private fun SoundTimelineEditor(source: Item, isVideo: Boolean, onBack: () -> Un
             if (!showEffects) {
                 Lbl("Categorías de efectos de sonido", 18)
                 Lbl("Elegí una categoría para ver solo los 34 efectos que compartiste en el ZIP local.", 14)
-                Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                     categories.forEachIndexed { index, category ->
-                        Btn("${category.name} · ${category.effects.size} efectos", color = if (index == categoryIndex) C_TEAL else C_BTN,
+                        Btn("${category.name} · ${category.effects.size}",Modifier.widthIn(min=130.dp),color = if (index == categoryIndex) C_TEAL else C_BTN,
                             desc = "Abrir la categoría ${category.name}, ${category.effects.size} efectos") {
                             categoryIndex = index; selected = null; query = ""; visibleLimit = 50
                             onlyFavorites = false; previewRequest++; Preview.stop(); showEffects = true
@@ -330,34 +331,30 @@ private fun SoundTimelineEditor(source: Item, isVideo: Boolean, onBack: () -> Un
                 Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
                     displayed.forEach { entry ->
                         val isSelected = selected?.key == entry.key
-                        val isFavorite = SoundLibrary.isFavorite(entry.key)
-                        CardBox(if (isSelected) C_TEAL else C_BTN) {
-                            Btn(if (isSelected) "▶ ${entry.name} · seleccionado" else "▶ ${entry.name}", color = if (isSelected) C_TEAL else C_BTN,
-                                desc = "Reproducir la vista previa del efecto ${entry.name}") {
-                                selected = entry
-                                previewRequest++
-                                val request = previewRequest
-                                Preview.stop()
-                                Jobs.run(if (entry.url.startsWith("bundled://")) "Preparando ${entry.name}" else "Descargando ${entry.name}", true,
-                                    block = { SoundLibrary.getFileBlocking(entry) }, onOk = { file ->
-                                        if (request == previewRequest && showCategories && showEffects && selected?.key == entry.key) {
-                                            if (!Preview.play(Uri.fromFile(file))) Say.say("No se pudo reproducir ${entry.name}")
-                                            else Say.say("Reproduciendo ${entry.name}")
-                                        }
-                                    })
-                            }
-                            if (isSelected) {
-                                Spinner("Opciones para ${entry.name}", listOf("Elegir acción", if (isFavorite) "Quitar de favoritos" else "Marcar como favorito"), 0) { action ->
-                                    if (action == 1) {
-                                        SoundLibrary.setFavorite(entry.key, !isFavorite); favoritesRevision++
-                                        Say.say(if (isFavorite) "Quitado de favoritos" else "Agregado a favoritos")
+                        Btn(entry.name, color = if (isSelected) C_TEAL else C_BTN,
+                            desc = "Reproducir efecto de sonido ${entry.name}") {
+                            selected = entry
+                            previewRequest++
+                            val request = previewRequest
+                            Preview.stop()
+                            Jobs.run("Preparando ${entry.name}", true,
+                                block = { SoundLibrary.getFileBlocking(entry) }, onOk = { file ->
+                                    if (request == previewRequest && showCategories && showEffects && selected?.key == entry.key) {
+                                        if (!Preview.play(Uri.fromFile(file))) Say.say("No se pudo reproducir ${entry.name}")
+                                        else Say.say("Reproduciendo ${entry.name}")
                                     }
-                                }
-                                Btn("Usar este efecto", color = C_BLUE,
-                                    desc = "Agregar ${entry.name} a la línea de tiempo en ${fmtP(editPosition.toLong())}") {
-                                    previewRequest++; Preview.stop(); addSelectedCue(entry)
-                                }
-                            }
+                                })
+                        }
+                    }
+                    selected?.takeIf { entry -> shown.any { it.key == entry.key } }?.let { entry ->
+                        val favorite = SoundLibrary.isFavorite(entry.key)
+                        Btn("${if (isVideo) "Insertar efecto de sonido" else "Añadir efecto de sonido"}: ${entry.name}", color = C_BLUE,
+                            desc = "Colocar ${entry.name} en ${fmtP(editPosition.toLong())}") {
+                            previewRequest++; Preview.stop(); addSelectedCue(entry)
+                        }
+                        Btn(if (favorite) "Quitar de favoritos" else "Guardar en favoritos", color = C_ORANGE) {
+                            SoundLibrary.setFavorite(entry.key, !favorite); favoritesRevision++
+                            Say.say(if (favorite) "Quitado de favoritos" else "Agregado a favoritos")
                         }
                     }
                     if (displayed.size < shown.size) Btn("Cargar 50 más", color = C_BLUE) { visibleLimit += 50 }

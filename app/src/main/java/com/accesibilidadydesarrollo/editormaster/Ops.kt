@@ -76,6 +76,14 @@ object Ops {
     fun equalizer(v: Pcm, bands: List<EqBand>, prog: Prog): Pcm =
         commitSafe(EqDsp.apply(v, bands, Work.tmp("eq.pcm"), prog))
 
+    fun spatial(v: Pcm, opts: SpatialOptions, prog: Prog): Pcm =
+        commitSafe(SpatialDsp.apply(v, opts, Work.tmp("spatial.pcm"), prog))
+
+    fun previewSpatial(uri: Uri, startMs: Long, opts: SpatialOptions, prog: Prog): File {
+        val w=window(uri,startMs,8000,prog)
+        return toPreviewWav(SpatialDsp.apply(w,opts,Work.tmp("spatial_preview.pcm"),prog),prog,"spatial_preview.wav")
+    }
+
     fun previewEqualizer(uri: Uri, startMs: Long, bands: List<EqBand>, prog: Prog): File {
         val w = window(uri, startMs, 8000, prog)
         return toPreviewWav(EqDsp.apply(w, bands, Work.tmp("eq_preview.pcm"), prog), prog, "eq_preview.wav")

@@ -58,16 +58,16 @@ object SoundLibrary {
                 else -> "Otros efectos"
             }
         }
-        val categories = bundled.groupBy { localCategory(it.name) }.toSortedMap().map { (name, entries) ->
-            Category(name, entries)
+        val categoryOrder = listOf("Cámara", "Clics y teclado", "Dinero", "Notificaciones", "Transiciones", "Expresiones", "Cómicos", "Musicales y aplausos", "Pop y burbujas", "Reloj", "Otros efectos")
+        val grouped = bundled.groupBy { localCategory(it.name) }
+        val categories = categoryOrder.filter { grouped.containsKey(it) }.map { name ->
+            Category(name, grouped.getValue(name).sortedBy { norm(it.name) })
         }
         return categories.also { cached = it }
     }
 
     fun defaultCategoryIndex(cats: List<Category>): Int {
-        val bundled = cats.indexOfFirst { it.name.startsWith("Incluidos · ") }
-        if (bundled >= 0) return bundled
-        val i = cats.indexOfFirst { it.name == "Transiciones" }
+        val i = cats.indexOfFirst { it.name == "Cámara" }
         return if (i >= 0) i else 0
     }
 
