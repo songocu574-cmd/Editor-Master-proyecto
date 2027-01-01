@@ -261,12 +261,12 @@ fun MainMenu(sharedUri: Uri? = null, sharedError: String? = null, permissionRevi
         if (filteredAudio.isNotEmpty()) CardBox(C_PURPLE) {
             Text("Audio", color = Color.White, fontSize = 21.sp, modifier = Modifier.padding(bottom = 4.dp).semantics { heading() })
             Lbl("Editar, combinar y dar forma al sonido", 14)
-            filteredAudio.forEach { (label, action) -> Btn(label, color = if (label.startsWith("Biblioteca")) C_GREEN else C_PURPLE, desc = "Audio: $label") { action() } }
+            filteredAudio.forEach { (label, action) -> Btn(label, color = if (label.startsWith("Biblioteca")) C_GREEN else C_PURPLE, desc = label) { action() } }
         }
         if (filteredVideo.isNotEmpty()) CardBox(C_TEAL) {
             Text("Video", color = Color.White, fontSize = 21.sp, modifier = Modifier.padding(bottom = 4.dp).semantics { heading() })
             Lbl("Cortar, narrar, musicalizar y exportar", 14)
-            filteredVideo.forEach { (label, action) -> Btn(label, color = if (label.startsWith("Biblioteca")) C_GREEN else C_TEAL, desc = "Video: $label") { action() } }
+            filteredVideo.forEach { (label, action) -> Btn(label, color = if (label.startsWith("Biblioteca")) C_GREEN else C_TEAL, desc = label) { action() } }
         }
         if (filteredAudio.isEmpty() && filteredVideo.isEmpty()) Lbl("No se encontraron herramientas. Prueba otra búsqueda.", 15)
         Text("Información", color = Color.White, fontSize = 21.sp, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp).semantics { heading() })
